@@ -19,6 +19,10 @@ Google Books and Open Library miss many Romanian editions. Romanian bookshops an
 
 If you host Pagelog somewhere other than `https://dadvilfed.github.io`, add that address to `ALLOWED_ORIGINS` at the top of the code.
 
+## Updating
+
+When the code here changes, Pagelog's **Settings → Romanian bookshops → Test** tells you an update is available. Open the worker in Cloudflare, choose **Edit code**, replace everything with the latest [`pagelog-lookup.js`](pagelog-lookup.js) and press **Deploy**.
+
 ## When a shop changes its website
 
 Shops occasionally redesign. Open `https://pagelog-lookup.YOURNAME.workers.dev/debug?isbn=9786064029348` in a browser: it lists every shop's search status and which pages confirmed the ISBN. The shop list (`STORES`) and its search addresses are at the top of the code. A shop that fails is simply skipped, and the search-engine route usually still finds the book elsewhere.

@@ -15,7 +15,7 @@
 
 // Sites allowed to call this worker from a browser. Add your own if you host Pagelog elsewhere.
 const ALLOWED_ORIGINS = ['https://dadvilfed.github.io', 'http://localhost:8765', 'http://localhost:8766'];
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 const UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 const MAX_HTML = 600_000;      // bytes of each page we read
 const PAGE_TIMEOUT = 7000;     // ms per fetched page
@@ -33,12 +33,15 @@ const STORES = [
   { name: 'Librex', search: i => `https://www.librex.ro/catalogsearch/result/?q=${i}`, product: /href="(https:\/\/www\.librex\.ro\/[a-z0-9\/-]+\.html)"/gi },
 ];
 
-/* Web search engines used to discover any page that lists the ISBN (bookshops, publishers). */
+/* Web search engines used to discover any page that lists the ISBN (bookshops, publishers).
+   Result links are read generically (any outside link), so small markup changes don't break them. */
 const ENGINES = [
-  { name: 'DuckDuckGo', url: i => `https://html.duckduckgo.com/html/?q=${i}&kl=ro-ro`, links: html => [...html.matchAll(/uddg=([^&"]+)/g)].map(m => safeDecode(m[1])) },
-  { name: 'Bing', url: i => `https://www.bing.com/search?q=${i}&setlang=ro&cc=ro`, links: html => [...html.matchAll(/<li class="b_algo"[\s\S]*?<a[^>]+href="(https?:\/\/[^"]+)"/g)].map(m => decodeEntities(m[1])) },
+  { name: 'DuckDuckGo', url: i => `https://html.duckduckgo.com/html/?q=${i}&kl=ro-ro`, own: /duckduckgo\.com$/ },
+  { name: 'Bing', url: i => `https://www.bing.com/search?q=${i}&setlang=ro&cc=ro`, own: /(bing|microsoft|msn|live)\.com$/ },
+  { name: 'Mojeek', url: i => `https://www.mojeek.com/search?q=${i}`, own: /mojeek\.(com|co\.uk)$/ },
 ];
-const SKIP_HOSTS = /(^|\.)(google\.|bing\.|duckduckgo\.|facebook\.|instagram\.|youtube\.|twitter\.|x\.com|pinterest\.|wikipedia\.|amazon\.|ebay\.|goodreads\.|scribd\.|openlibrary\.|archive\.org|price\.ro|compari\.ro|okazii\.ro|olx\.ro)/i;
+const SKIP_HOSTS = /(^|\.)(google\.|bing\.|duckduckgo\.|mojeek\.|microsoft\.|facebook\.|instagram\.|youtube\.|twitter\.|x\.com|pinterest\.|wikipedia\.|wikidata\.|amazon\.|ebay\.|goodreads\.|scribd\.|openlibrary\.|archive\.org|price\.ro|compari\.ro|okazii\.ro|olx\.ro|isbnsearch\.|isbndb\.|w3\.org|schema\.org|cloudflare\.)/i;
+const MAX_ENGINE_PAGES = 6;
 
 export default {
   async fetch(request) {
@@ -64,9 +67,10 @@ export default {
         const page = await getPage(target);
         if (!page.ok) return json({ found: false, error: `the page answered ${page.status || page.error}` }, 200, origin);
         const rec = extract(page.html, page.url);
-        return json({ found: !!rec.title, isbn: rec.isbn || null, record: rec, sources: [{ site: siteName(page.url), url: page.url }] }, 200, origin);
+        const ok = usable(rec, rec.isbn || '##');
+        return json({ found: ok, version: VERSION, isbn: rec.isbn || null, record: ok ? rec : null, error: ok ? undefined : 'no book details on that page', sources: [{ site: siteName(page.url), url: page.url }] }, 200, origin);
       }
-      if (url.pathname === '/') return json({ ok: true, name: 'pagelog-lookup', version: VERSION }, 200, origin);
+      if (url.pathname === '/') return json({ ok: true, name: 'pagelog-lookup', version: VERSION, try: '/debug?isbn=9786064029348' }, 200, origin);
       return json({ error: 'not found' }, 404, origin);
     } catch (e) {
       return json({ error: String(e && e.message || e) }, 500, origin);
@@ -77,57 +81,68 @@ export default {
 /* ---------------- ISBN lookup ---------------- */
 async function lookupIsbn(isbn, debug) {
   const diag = [];
-  const found = [];          // extracted records that confirm the ISBN
+  const found = [];          // extracted records from pages that really are this ISBN's product page
   const tried = new Set();
-  let done = false;
+  let done = false, enginePages = 0;
   const deadline = Date.now() + TOTAL_TIMEOUT;
+  const note = d => { if (debug) diag.push(d); };
 
+  // fetch a candidate product page; keep it only if the ISBN is shown as the book's own ISBN
   const tryPage = async (u, via) => {
     if (done || !u) return;
-    const key = u.replace(/[?#].*$/, '');
+    const key = u.replace(/#.*$/, '');
     if (tried.has(key)) return;
     tried.add(key);
     const p = await getPage(u);
     if (done) return;
-    const has = p.ok && pageHasIsbn(p.html, isbn);
-    if (debug) diag.push({ via, url: p.url || u, status: p.status || p.error, confirmsIsbn: has });
-    if (!has) return;
-    const rec = extract(p.html, p.url);
-    if (!rec.title) return;
+    if (!p.ok) return note({ via, url: u, status: p.status || p.error });
+    const conf = isbnConfirmed(p.html, isbn);
+    const rec = conf ? extract(p.html, p.url) : null;
+    const ok = rec && usable(rec, isbn);
+    note({ via, url: p.url, status: p.status, confirmsIsbn: conf, title: rec ? rec.title : pageTitle(p.html), usable: !!ok });
+    if (!ok) return;
     found.push({ rec, site: siteName(p.url), url: p.url });
     if (found.length >= WANT) done = true;
   };
 
   const storeJobs = STORES.map(async s => {
-    const p = await getPage(s.search(isbn));
-    if (debug) diag.push({ via: s.name + ' search', url: s.search(isbn), status: p.status || p.error, confirmsIsbn: p.ok && pageHasIsbn(p.html, isbn) });
-    if (!p.ok || done) return;
-    // redirected straight to the product page?
-    if (pageHasIsbn(p.html, isbn) && looksLikeProduct(p.html)) {
-      const key = p.url.replace(/[?#].*$/, '');
+    const searchUrl = s.search(isbn);
+    const p = await getPage(searchUrl);
+    if (!p.ok) return note({ via: s.name + ' search', url: searchUrl, status: p.status || p.error });
+    const redirected = p.url && p.url !== searchUrl && !/search|cautare|catalogsearch|rezultat/i.test(p.url);
+    const base = new URL(p.url || searchUrl);
+    const links = resultLinks(p.html, base, isbn, s.product);
+    note({ via: s.name + ' search', url: searchUrl, final: p.url, status: p.status, redirected, title: pageTitle(p.html),
+           isbnLinks: links.isbn.slice(0, 3), shopPatternLinks: links.pattern.slice(0, 3), otherProductLikeLinks: links.generic.slice(0, 6) });
+    if (done) return;
+    if (redirected) {   // some shops jump straight to the product when the ISBN matches exactly
+      const key = p.url.replace(/#.*$/, '');
       if (!tried.has(key)) {
         tried.add(key);
-        const rec = extract(p.html, p.url);
-        if (rec.title && !done) { found.push({ rec, site: s.name, url: p.url }); if (found.length >= WANT) done = true; }
-        return;
+        if (isbnConfirmed(p.html, isbn)) {
+          const rec = extract(p.html, p.url);
+          if (usable(rec, isbn) && !done) { found.push({ rec, site: siteName(p.url), url: p.url }); if (found.length >= WANT) done = true; return; }
+        }
       }
     }
-    const base = new URL(p.url);
-    const withIsbn = [...p.html.matchAll(/href="([^"]+)"/g)].map(m => m[1]).filter(h => h.includes(isbn));
-    const products = [...p.html.matchAll(s.product)].map(m => m[1]);
-    const cands = [...new Set([...withIsbn, ...products])].slice(0, 2).map(h => absolute(h, base));
-    for (const c of cands) await tryPage(c, s.name);
+    const cands = [...new Set([...links.isbn, ...links.pattern, ...links.generic])].slice(0, 3);
+    for (const c of cands) { if (done) break; await tryPage(c, s.name); }
   });
 
   const engineJobs = ENGINES.map(async e => {
     const p = await getPage(e.url(isbn));
     let links = [];
-    if (p.ok) links = e.links(p.html).filter(u => /^https?:\/\//.test(u) && !SKIP_HOSTS.test(hostOf(u)));
-    if (debug) diag.push({ via: e.name, status: p.status || p.error, links: links.slice(0, 6) });
+    if (p.ok) links = engineLinks(p.html, e.own);
+    note({ via: e.name, status: p.ok ? p.status : (p.status || p.error), title: p.ok ? pageTitle(p.html) : '', links: links.slice(0, 6) });
     const hosts = new Set();
-    const pick = [];
-    for (const u of links) { const h = hostOf(u); if (!hosts.has(h)) { hosts.add(h); pick.push(u); } if (pick.length >= 4) break; }
-    await Promise.all(pick.map(u => tryPage(u, e.name)));
+    for (const u of links) {
+      const h = hostOf(u);
+      if (hosts.has(h)) continue;
+      hosts.add(h);
+      if (enginePages >= MAX_ENGINE_PAGES || done) break;
+      enginePages++;
+      await tryPage(u, e.name);
+    }
   });
 
   await Promise.race([
@@ -135,9 +150,50 @@ async function lookupIsbn(isbn, debug) {
     new Promise(r => setTimeout(r, Math.max(0, deadline - Date.now())))
   ]);
   done = true;
-  const out = { isbn, found: found.length > 0, record: found.length ? consensus(found.map(f => f.rec), isbn) : null, sources: found.map(f => ({ site: f.site, url: f.url })) };
+  const out = { isbn, version: VERSION, found: found.length > 0, record: found.length ? consensus(found.map(f => f.rec), isbn) : null, sources: found.map(f => ({ site: f.site, url: f.url })) };
   if (debug) out.debug = diag;
   return out;
+}
+
+/* Links on a shop's search page that may be the product: ones containing the ISBN, ones matching the
+   shop's product URL pattern, and — as a fallback — internal links shaped like product pages. */
+const NOT_PRODUCT = /(search|cautare|catalogsearch|rezultat|\/cont|account|login|logare|register|wishlist|favorite|\/cos|cart|checkout|categor|\/autor|\/author|\/edituri|\/editura\/|publisher|colecti|\/tag|blog|contact|despre|about|livrare|retur|termeni|politic|cookie|gdpr|faq|ajutor|help|newsletter|card-cadou|gift|\.(jpe?g|png|webp|gif|svg|css|js|pdf)(\?|$))/i;
+function resultLinks(html, base, isbn, pattern) {
+  const hrefs = [...html.matchAll(/href\s*=\s*["']([^"'#]+)["']/gi)].map(m => decodeEntities(m[1]));
+  const abs = h => absolute(h, base);
+  const isSearch = u => { try { const x = new URL(u); return /[?&](q|t|s|query|searchterm|search|term|keyword)=/i.test(x.search) || /\/(search|cautare|catalogsearch)\b/i.test(x.pathname); } catch { return true; } };
+  const isbnL = [...new Set(hrefs.filter(h => h.includes(isbn)).map(abs))].filter(u => !isSearch(u));
+  const patL = pattern ? [...new Set([...html.matchAll(pattern)].map(m => abs(decodeEntities(m[1]))))] : [];
+  const count = new Map();
+  for (const h of hrefs) {
+    let u; try { u = new URL(h, base); } catch { continue; }
+    if (u.hostname !== base.hostname) continue;
+    const path = u.pathname;
+    if (NOT_PRODUCT.test(path + u.search) || path.length < 12) continue;
+    const slug = path.split('/').filter(Boolean).pop() || '';
+    if ((slug.match(/-/g) || []).length < 2) continue;
+    const k = u.origin + path;
+    count.set(k, (count.get(k) || 0) + 1);
+  }
+  const generic = [...count.entries()].sort((a, b) => b[1] - a[1]).map(e => e[0]).filter(u => !patL.includes(u));
+  return { isbn: isbnL, pattern: patL, generic };
+}
+
+/* Outside links on a search-engine results page (also unwraps DuckDuckGo and Bing redirect links). */
+function engineLinks(html, ownHost) {
+  const out = [];
+  for (const m of html.matchAll(/uddg=([^&"']+)/g)) out.push(safeDecode(m[1]));
+  for (const m of html.matchAll(/href\s*=\s*["'](https?:\/\/[^"']+)["']/gi)) {
+    const h = decodeEntities(m[1]);
+    let u; try { u = new URL(h); } catch { continue; }
+    if (/bing\.com$/.test(u.hostname) && u.pathname.startsWith('/ck/')) {
+      const enc = (u.searchParams.get('u') || '').replace(/^a1/, '');
+      try { out.push(atob(enc.replace(/-/g, '+').replace(/_/g, '/'))); } catch {}
+      continue;
+    }
+    out.push(h);
+  }
+  return [...new Set(out)].filter(u => { const h = hostOf(u); return /^https?:\/\//.test(u) && h && !ownHost.test(h) && !SKIP_HOSTS.test(h); });
 }
 
 /* ---------------- fetching ---------------- */
@@ -163,7 +219,35 @@ export function pageHasIsbn(html, isbn) {
   const hyph = html.match(/97[89][\d\s\-‐–]{9,16}\d/g) || [];
   return hyph.some(h => h.replace(/\D/g, '') === isbn);
 }
-const looksLikeProduct = html => /"@type"\s*:\s*"(Book|Product)"|og:type"\s+content="(product|book)|pagini|Page Count|Număr pagini/i.test(html);
+/* The ISBN must be shown as THIS page's book: next to an ISBN/EAN/barcode label, or in the page's
+   structured product data. A search page that merely repeats your query doesn't count. */
+const ISBN_LABEL = /(?:ISBN(?:[\s-]*1[03])?|EAN(?:[\s-]*13)?|GTIN(?:13)?|cod(?:ul)?\s+(?:de\s+)?bare|cod\s+produs|barcode)\s*[:#·\-–]?\s*$/i;
+export function isbnConfirmed(html, isbn) {
+  if (!pageHasIsbn(html, isbn)) return false;
+  for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
+    let d; try { d = JSON.parse(m[1].trim()); } catch { continue; }
+    for (const n of flattenLd(d)) {
+      if (!/Book|Product/i.test([].concat(n['@type'] || []).join(' '))) continue;
+      if (['isbn', 'gtin13', 'gtin', 'sku', 'mpn', 'productID'].some(k => toIsbn13(String(n[k] || '')) === isbn)) return true;
+    }
+  }
+  if (new RegExp(`<meta[^>]+(?:book:isbn|books:isbn)[^>]+content=["'][^"']*${isbn}`, 'i').test(html)) return true;
+  const text = toText(html);
+  const re = new RegExp(isbn.split('').join('[\\s\\-‐–]?'), 'g');
+  for (const m of text.matchAll(re)) {
+    const before = text.slice(Math.max(0, m.index - 40), m.index);
+    if (ISBN_LABEL.test(before)) return true;
+  }
+  return false;
+}
+const SEARCHY = /search results|rezultat(e|ele)?\s+(pentru|cautare|căutare)|c[ăa]utare|results for|nu am g[ăa]sit|no results/i;
+/** A record we'd show to the user: a real title (not a search heading), plus at least one real detail. */
+export function usable(rec, isbn) {
+  if (!rec || !rec.title) return false;
+  if (SEARCHY.test(rec.title) || rec.title.replace(/\D/g, '').includes(isbn) || /^\d[\d\s-]{9,}$/.test(rec.title)) return false;
+  return !!(rec.authors.length || rec.publisher || rec.pages);
+}
+const pageTitle = html => clean(stripTags((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '')).slice(0, 90);
 
 export function extract(html, url) {
   const rec = { title: '', subtitle: '', originalTitle: '', authors: [], publisher: '', year: null, published: '', pages: 0, format: '', language: '', translator: '', isbn: '', cover: '', description: '' };

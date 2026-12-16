@@ -254,7 +254,7 @@ export async function lookupIsbn(isbn13, onUpdate = () => {}) {
   const roJob = () => {
     res.pending++; emit();
     return roLookup(isbn13)
-      .then(r => { res.roChecked = true; if (r?.found && r.record) parts.push(fromRO(r, isbn13)); })
+      .then(r => { res.roChecked = true; res.roVersion = r?.version || '1.0.0'; if (r?.found && roUsable(r.record, isbn13)) parts.push(fromRO(r, isbn13)); })
       .catch(e => { res.errors.ro = e; })
       .finally(() => { res.pending--; emit(); });
   };
@@ -267,10 +267,19 @@ export async function lookupIsbn(isbn13, onUpdate = () => {}) {
 
 /* ---------- your bookshop lookup service (Cloudflare Worker) ---------- */
 export const isRomanianIsbn = i => /^978(973|606|9975)/.test(i);
+export const LATEST_WORKER = '1.1.0';
+const SEARCHY = /search results|rezultat(e|ele)?\s+(pentru|cautare|căutare)|c[ăa]utare|results for|no results/i;
+/** Guard against a shop's search page being read as a book (older lookup service versions did this). */
+export function roUsable(rec, isbn = '') {
+  if (!rec || !rec.title) return false;
+  if (SEARCHY.test(rec.title) || (isbn && rec.title.replace(/\D/g, '').includes(isbn)) || /^\d[\d\s-]{9,}$/.test(rec.title)) return false;
+  return !!((rec.authors || []).length || rec.publisher || rec.pages);
+}
+export const olderThan = (v, w) => { const a = String(v || '0').split('.').map(Number), b = w.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) < (b[i] || 0); } return false; };
 export const lookupUrl = () => (S.settings.lookupUrl || '').trim().replace(/\/+$/, '');
 export function roLookup(isbn13) {
   const base = lookupUrl(); if (!base) return Promise.resolve(null);
-  return fetchJSON(`${base}/isbn/${isbn13}`, 'Bookshop lookup', { timeout: 16000 });
+  return fetchJSON(`${base}/isbn/${isbn13}`, 'Bookshop lookup', { timeout: 16000, noCache: true });
 }
 export function importPage(url) {
   const base = lookupUrl(); if (!base) return Promise.reject(new ApiError('No lookup service set up', -1, 'Bookshop lookup'));

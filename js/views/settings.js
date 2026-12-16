@@ -1,7 +1,7 @@
 /* Settings: goal, search language, Google Books key, categories, backup/restore, install. */
 import { S, commit, replaceState, resetAll, allBooks, isRead, doneReads, lastFinishedKey, listsOf, allCategories, addCategory, renameCategory, deleteCategory, PRESET_CATS } from '../store.js';
 import { esc, icon, toast, confirmSheet, promptSheet, openSheet, closeSheet, fmtNum, langName } from '../ui.js';
-import { testGBKey, resetKeyState, gbState, testLookup } from '../api.js';
+import { testGBKey, resetKeyState, gbState, testLookup, roUsable, olderThan, LATEST_WORKER } from '../api.js';
 import { exportCovers, importCovers } from '../images.js';
 const WORKER_CODE = 'https://github.com/dadvilfed/pagelog/blob/main/worker/pagelog-lookup.js';
 let lookTest = null;
@@ -16,7 +16,9 @@ if (navigator.storage?.persisted) navigator.storage.persisted().then(v => { pers
 function lookTestHtml() {
   if (!lookTest) return '';
   if (lookTest === 'loading') return `<div class="loadrow" style="padding:8px"><div class="spinner"></div>Asking your lookup service for a test book…</div>`;
-  if (lookTest.ok) return `<div class="note" style="border-color:rgba(114,199,156,.45)">${icon('check')}<span><b>It works.</b> ${lookTest.found ? `Found <i>${esc(lookTest.title)}</i> via ${esc(lookTest.sites)}.` : `The service answered, but no bookshop page confirmed the test ISBN right now. Open <a href="${esc(lookTest.debug)}" target="_blank" rel="noopener">the diagnostics page</a> to see which shops answered.`}</span></div>`;
+  const upd = lookTest.ok && olderThan(lookTest.version, LATEST_WORKER)
+    ? `<div class="note warn mb8">${icon('alert')}<span><b>Update available for your lookup service</b> (yours: ${esc(lookTest.version)}, latest: ${LATEST_WORKER}). In Cloudflare open the worker → <b>Edit code</b>, replace everything with the latest <a href="${WORKER_CODE}" target="_blank" rel="noopener">pagelog-lookup.js</a> and press <b>Deploy</b>.</span></div>` : '';
+  if (lookTest.ok) return upd + `<div class="note" style="border-color:rgba(114,199,156,.45)">${icon(lookTest.found ? 'check' : 'info')}<span>${lookTest.found ? `<b>It works.</b> Found <i>${esc(lookTest.title)}</i> via ${esc(lookTest.sites)}.` : `<b>The service answers</b>, but no bookshop page confirmed the test book. Open <a href="${esc(lookTest.debug)}" target="_blank" rel="noopener"><b>the diagnostics page</b></a> to see what each shop returned — a screenshot of it is enough for fixing.`}</span></div>`;
   return `<div class="note warn">${icon('alert')}<span><b>No answer from that address.</b> ${esc(lookTest.msg)}. Check the address ends in <code>.workers.dev</code>, and that you pressed Deploy after pasting the code.</span></div>`;
 }
 function keyTestHtml() {
@@ -150,7 +152,8 @@ actions({
     lookTest = 'loading'; document.getElementById('looktest').innerHTML = lookTestHtml();
     try {
       const r = await testLookup(v);
-      lookTest = { ok: true, found: !!r.found, title: r.record?.title || '', sites: (r.sources || []).map(s => s.site).join(', '), debug: S.settings.lookupUrl + '/debug?isbn=9786064029348' };
+      const good = !!r.found && roUsable(r.record, '9786064029348');
+      lookTest = { ok: true, found: good, version: r.version || '1.0.0', title: r.record?.title || '', sites: (r.sources || []).map(s => s.site).join(', '), debug: S.settings.lookupUrl + '/debug?isbn=9786064029348' };
     } catch (e) { lookTest = { ok: false, msg: e.status === 403 ? 'The service refused this app (check ALLOWED_ORIGINS in the code)' : e.message }; }
     commit();
   },
