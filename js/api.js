@@ -267,7 +267,7 @@ export async function lookupIsbn(isbn13, onUpdate = () => {}) {
 
 /* ---------- your bookshop lookup service (Cloudflare Worker) ---------- */
 export const isRomanianIsbn = i => /^978(973|606|9975)/.test(i);
-export const LATEST_WORKER = '1.1.0';
+export const LATEST_WORKER = '1.2.0';
 const SEARCHY = /search results|rezultat(e|ele)?\s+(pentru|cautare|căutare)|c[ăa]utare|results for|no results/i;
 /** Guard against a shop's search page being read as a book (older lookup service versions did this). */
 export function roUsable(rec, isbn = '') {

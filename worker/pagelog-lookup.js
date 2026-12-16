@@ -15,31 +15,29 @@
 
 // Sites allowed to call this worker from a browser. Add your own if you host Pagelog elsewhere.
 const ALLOWED_ORIGINS = ['https://dadvilfed.github.io', 'http://localhost:8765', 'http://localhost:8766'];
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 const UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 const MAX_HTML = 600_000;      // bytes of each page we read
 const PAGE_TIMEOUT = 7000;     // ms per fetched page
 const TOTAL_TIMEOUT = 11000;   // ms for a whole lookup
 const WANT = 3;                // stop after this many pages that confirm the ISBN
 
-/* Bookshops searched directly by ISBN. `product` finds result links on the search page; a link
-   that contains the ISBN itself is always tried first. If a shop redirects straight to the
-   product page, that works too. Adjust here if a shop changes its site. */
+/* Bookshops searched directly by ISBN — search addresses and product links checked by hand in
+   December 2026. `product` finds result links on the search page; links containing the ISBN are tried
+   first. Not listed: Cărturești (results load by script), Librarie.net and Librex (their search
+   doesn't match ISBNs), Elefant (blocks servers). */
 const STORES = [
-  { name: 'Cărturești', search: i => `https://carturesti.ro/product/search/${i}`, product: /href="((?:https:\/\/carturesti\.ro)?\/carte\/[a-z0-9-]+-\d+)[^"]*"/gi },
-  { name: 'Libris', search: i => `https://www.libris.ro/search?q=${i}`, product: /href="((?:https:\/\/www\.libris\.ro)?\/[a-z0-9-]+--p\d+\.html)"/gi },
-  { name: 'Librarie.net', search: i => `https://www.librarie.net/cautare-rezultate.php?t=${i}`, product: /href="((?:https:\/\/www\.librarie\.net)?\/p\/\d+\/[a-z0-9-]+)"/gi },
-  { name: 'Elefant', search: i => `https://www.elefant.ro/search?SearchTerm=${i}`, product: /href="((?:https:\/\/www\.elefant\.ro)?\/[a-z0-9-]+_[0-9a-f-]{20,})"/gi },
-  { name: 'Librex', search: i => `https://www.librex.ro/catalogsearch/result/?q=${i}`, product: /href="(https:\/\/www\.librex\.ro\/[a-z0-9\/-]+\.html)"/gi },
+  { name: 'Libris', search: i => `https://www.libris.ro/search?iv.q=${i}`, product: /href="((?:https:\/\/www\.libris\.ro)?\/carte\/[a-z0-9-]+\/\d+)"/gi },
+  { name: 'BookZone', search: i => `https://bookzone.ro/cautare?term=${i}`, product: /href="((?:https:\/\/bookzone\.ro)?\/carte\/[a-z0-9-]+)"/gi },
 ];
 
 /* Web search engines used to discover any page that lists the ISBN (bookshops, publishers).
    Result links are read generically (any outside link), so small markup changes don't break them. */
 const ENGINES = [
-  { name: 'DuckDuckGo', url: i => `https://html.duckduckgo.com/html/?q=${i}&kl=ro-ro`, own: /duckduckgo\.com$/ },
+  { name: 'Bing RSS', url: i => `https://www.bing.com/search?format=rss&q=${i}&setlang=ro&cc=ro`, own: /(bing|microsoft|msn|live)\.com$/ },
   { name: 'Bing', url: i => `https://www.bing.com/search?q=${i}&setlang=ro&cc=ro`, own: /(bing|microsoft|msn|live)\.com$/ },
-  { name: 'Mojeek', url: i => `https://www.mojeek.com/search?q=${i}`, own: /mojeek\.(com|co\.uk)$/ },
-];
+  { name: 'DuckDuckGo', url: i => `https://html.duckduckgo.com/html/?q=${i}&kl=ro-ro`, own: /duckduckgo\.com$/ },
+]
 const SKIP_HOSTS = /(^|\.)(google\.|bing\.|duckduckgo\.|mojeek\.|microsoft\.|facebook\.|instagram\.|youtube\.|twitter\.|x\.com|pinterest\.|wikipedia\.|wikidata\.|amazon\.|ebay\.|goodreads\.|scribd\.|openlibrary\.|archive\.org|price\.ro|compari\.ro|okazii\.ro|olx\.ro|isbnsearch\.|isbndb\.|w3\.org|schema\.org|cloudflare\.)/i;
 const MAX_ENGINE_PAGES = 6;
 
@@ -125,7 +123,8 @@ async function lookupIsbn(isbn, debug) {
         }
       }
     }
-    const cands = [...new Set([...links.isbn, ...links.pattern, ...links.generic])].slice(0, 3);
+    const best = [...new Set([...links.isbn, ...links.pattern])];
+    const cands = (best.length ? best : links.generic.slice(0, 1)).slice(0, 3);
     for (const c of cands) { if (done) break; await tryPage(c, s.name); }
   });
 
@@ -183,6 +182,7 @@ function resultLinks(html, base, isbn, pattern) {
 function engineLinks(html, ownHost) {
   const out = [];
   for (const m of html.matchAll(/uddg=([^&"']+)/g)) out.push(safeDecode(m[1]));
+  for (const m of html.matchAll(/<link>\s*(https?:\/\/[^<\s]+)\s*<\/link>/gi)) out.push(decodeEntities(m[1]));
   for (const m of html.matchAll(/href\s*=\s*["'](https?:\/\/[^"']+)["']/gi)) {
     const h = decodeEntities(m[1]);
     let u; try { u = new URL(h); } catch { continue; }
@@ -221,7 +221,7 @@ export function pageHasIsbn(html, isbn) {
 }
 /* The ISBN must be shown as THIS page's book: next to an ISBN/EAN/barcode label, or in the page's
    structured product data. A search page that merely repeats your query doesn't count. */
-const ISBN_LABEL = /(?:ISBN(?:[\s-]*1[03])?|EAN(?:[\s-]*13)?|GTIN(?:13)?|cod(?:ul)?\s+(?:de\s+)?bare|cod\s+produs|barcode)\s*[:#·\-–]?\s*$/i;
+const ISBN_LABEL = /(?:ISBN(?:[\s-]*1[03])?|EAN(?:[\s-]*13)?|GTIN(?:13)?|cod(?:ul)?(?:\s+(?:de\s+)?bare|\s+produs|\s+ISBN)?|barcode)\s*[:#·\-–]?\s*$/i;
 export function isbnConfirmed(html, isbn) {
   if (!pageHasIsbn(html, isbn)) return false;
   for (const m of html.matchAll(/<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi)) {
@@ -235,7 +235,7 @@ export function isbnConfirmed(html, isbn) {
   const text = toText(html);
   const re = new RegExp(isbn.split('').join('[\\s\\-‐–]?'), 'g');
   for (const m of text.matchAll(re)) {
-    const before = text.slice(Math.max(0, m.index - 40), m.index);
+    const before = text.slice(Math.max(0, m.index - 40), m.index).replace(/[A-Z]{1,5}$/, '');   // Libris: "Cod: TRE978-…"
     if (ISBN_LABEL.test(before)) return true;
   }
   return false;
@@ -319,7 +319,7 @@ const LBL = {
   publisher: /(?:^|\n)\s*(?:editura|editur[ăa]|publisher)\s*[:·\-–]?\s*\n?\s*([^\n·|]{2,60})/i,
   year: /(?:^|\n)[^\n]{0,10}?(?:an(?:ul)?\s+(?:apari[țţt]iei|apari[țţt]ie|public[ăa]rii)|data\s+(?:public[ăa]rii|apari[țţt]iei|apari[țţt]ie)|publishing date|publication date|data aparitie)\s*[:·\-–]?\s*\n?\s*[^\n]{0,24}?\b((?:1[5-9]|20)\d\d)\b/i,
   translator: /(?:^|\n)\s*(?:traduc[ăa]tor(?:i|ul|\(i\))?|traducere(?:\s+(?:de|din\s+\S+\s+de))?|translator)\s*[:·\-–]?\s*\n?\s*([^\n·|]{3,80})/i,
-  cover: /(?:^|\n)\s*(?:tip(?:ul)?\s+(?:de\s+)?cop[ae]rt[ăa]|cop[ae]rt[ăa]|cover type|binding)\s*[:·\-–]?\s*\n?\s*([^\n·|]{3,30})/i,
+  cover: /(?:^|\n)\s*(?:tip(?:ul)?\s+(?:de\s+)?cop[ae]rt[ăa]|cop[ae]rt[ăa]|cover type|binding|edi[țţt]ie)\s*[:·\-–]?\s*\n?\s*([^\n·|]{3,30})/i,
   authors: /(?:^|\n)\s*(?:autor(?:i|ul|ii|\(i\))?|authors?)\s*[:·\-–]?\s*\n?\s*([^\n|]{3,160})/i,
   language: /(?:^|\n)\s*(?:limb[ăa]|language)\s*[:·\-–]?\s*\n?\s*([^\n·|]{3,25})/i,
   subtitle: /(?:^|\n)\s*subtitlu\s*[:·\-–]?\s*\n?\s*([^\n|]{3,160})/i,
@@ -353,7 +353,7 @@ export function consensus(recs, isbn) {
     subtitle: recs.map(r => r.subtitle).filter(Boolean).sort((a, b) => diacritics(b) - diacritics(a))[0] || '',
     originalTitle: mode(recs.map(r => r.originalTitle)) || '',
     publisher: mode(recs.map(r => cleanPublisher(r.publisher))) || '',
-    year: +mode(recs.map(r => r.year && String(r.year))) || null,
+    year: (ys => ys.length ? Math.min(...ys) : null)(recs.map(r => r.year).filter(Boolean)),
     published: mode(recs.map(r => r.published)) || '',
     pages: +mode(pagesAll.map(String)) || 0,
     pagesSeen: [...new Set(pagesAll)],
@@ -385,7 +385,11 @@ export function toText(html) {
 function splitPeople(s) {
   return [...new Set(String(s).split(/\s*(?:,|;|\s&\s|\s+și\s+|\s+si\s+|\s+and\s+|\s·\s)\s*/i).map(clean).map(x => x.replace(/^(?:de|by)\s+/i, '')).filter(x => x.length > 2 && x.length < 60 && !/^\d/.test(x)))].slice(0, 8);
 }
-function cleanPublisher(p) { return clean(p).replace(/^editura\s+/i, '').replace(/\s*\(.*\)$/, '').replace(/\s*[-–|].*$/, ''); }
+function cleanPublisher(p) {
+  let s = clean(p).replace(/^editura\s+/i, '').replace(/\s*\(.*\)$/, '').replace(/\s*[-–|].*$/, '');
+  if (s.length > 3 && s === s.toUpperCase() && /[A-ZĂÂÎȘȚ]{3}/.test(s)) s = s.toLowerCase().replace(/(^|[\s-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());   // "TREI" → "Trei"
+  return s;
+}
 function cleanOgTitle(t, authors) { let s = clean(t).split(/\s+[|–—]\s+|\s+-\s+(?=[^-]*$)/)[0]; return stripAuthorSuffix(s, authors); }
 function stripAuthorSuffix(t, authors) {
   let s = clean(t);

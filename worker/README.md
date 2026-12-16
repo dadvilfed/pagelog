@@ -3,7 +3,7 @@
 Google Books and Open Library miss many Romanian editions. Romanian bookshops and publishers do list them, with page count, publisher, year, translator and cover. A web app can't read other websites from your phone, because browsers block cross-site reads. This small Cloudflare Worker reads those pages for Pagelog.
 
 **What it does**
-- `GET /isbn/9786064029348`: searches several Romanian bookshops for the ISBN (Cărturești, Libris, Librarie.net, Elefant, Librex). It also finds any other page that shows the ISBN through DuckDuckGo and Bing results. It only accepts a page if the exact ISBN appears on it, then combines what up to three pages say.
+- `GET /isbn/9786064029348`: searches Romanian bookshops whose search accepts ISBNs (Libris and BookZone, checked by hand), and finds other pages that show the ISBN, such as publishers' own pages, through Bing (its RSS feed) and DuckDuckGo. It only accepts a page if the exact ISBN appears on it, then combines what up to three pages say.
 - `GET /page?url=…`: reads a single book page. This powers **Share → Pagelog** in Chrome and **Import from a link**.
 - `GET /debug?isbn=…`: shows what every shop and search engine answered. Open it in a browser when something stops working.
 
