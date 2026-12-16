@@ -6,6 +6,7 @@ import {
 } from '../store.js';
 import { esc, icon, openSheet, setSheet, closeSheet, confirmSheet, toast, stars, bindStars, fmtNum, fmtRating, langName, cover } from '../ui.js';
 import { coverAt } from '../api.js';
+import { pickCoverPhoto, isLocalCover } from '../images.js';
 import { cleanIsbn, parseIsbn, to10 } from '../isbn.js';
 
 const yearsBack = (n = 80) => { const y = new Date().getFullYear(); return Array.from({ length: n }, (_, i) => y - i); };
@@ -267,13 +268,18 @@ export function editSheet(b) {
     <div class="field"><label>ISBN-13</label><input class="input" id="e_isbn" inputmode="numeric" value="${esc(b.isbn13 || '')}"></div>
     <div class="field"><label>Cover</label>
       ${covers.length > 1 ? `<div class="alts">${covers.map(u => `<button data-cv="${esc(u)}" class="${u === chosen ? 'on' : ''}">${cover({ title: b.title, cover: u }, { size: 'M' })}</button>`).join('')}</div>` : ''}
-      <input class="input mt8" id="e_cov" value="${esc(chosen)}" placeholder="Image URL"></div>
+      <div class="row mt8"><input class="input grow" id="e_cov" value="${esc(isLocalCover(chosen) ? '' : chosen)}" placeholder="${isLocalCover(chosen) ? 'Your photo' : 'Image URL'}"><button class="btn" data-x="photo">${icon('camera')}Photo</button></div></div>
     <div class="sheetfoot"><button class="btn" data-x="cancel">Cancel</button><button class="btn primary" data-x="save">Save</button></div>`,
     { mount: el => {
       el.onclick = async e => {
         const pg = e.target.closest('[data-pg]'); if (pg) { el.querySelector('#e_pg').value = pg.dataset.pg; return; }
+        if (e.target.closest('[data-x="photo"]')) {
+          const id = await pickCoverPhoto();
+          if (id) { chosen = id; b.covers = [...new Set([id, ...(b.covers || [])])]; const ci = el.querySelector('#e_cov'); ci.value = ''; ci.placeholder = 'Your photo ✓'; toast('Photo ready — tap Save'); }
+          return;
+        }
         const cv = e.target.closest('[data-cv]');
-        if (cv) { chosen = cv.dataset.cv; el.querySelector('#e_cov').value = chosen; el.querySelectorAll('[data-cv]').forEach(x => x.classList.toggle('on', x === cv)); return; }
+        if (cv) { chosen = cv.dataset.cv; el.querySelector('#e_cov').value = isLocalCover(chosen) ? '' : chosen; el.querySelectorAll('[data-cv]').forEach(x => x.classList.toggle('on', x === cv)); return; }
         const x = e.target.closest('[data-x]')?.dataset.x;
         if (x === 'cancel') closeSheet();
         if (x === 'save') {
@@ -282,7 +288,7 @@ export function editSheet(b) {
           updateDetails(b, {
             title: v('#e_title') || b.title, subtitle: v('#e_sub'), authors: v('#e_au').split(',').map(s => s.trim()).filter(Boolean),
             pages: Math.max(0, Math.round(+v('#e_pg') || 0)), published: v('#e_pd'), publisher: v('#e_pub'),
-            format: v('#e_fmt'), language: v('#e_lang').toLowerCase(), cover: v('#e_cov'),
+            format: v('#e_fmt'), language: v('#e_lang').toLowerCase(), cover: v('#e_cov') || (isLocalCover(chosen) ? chosen : ''),
             isbn13: isb?.isbn13 || (v('#e_isbn') ? cleanIsbn(v('#e_isbn')) : null), isbn10: isb?.isbn10 || null
           });
           if (b.cover && !b.covers.includes(b.cover)) b.covers.push(b.cover);

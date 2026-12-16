@@ -41,9 +41,15 @@ Google Books works without a key, but its free quota is shared by everyone and s
 
 If your key is refused, the app falls back to Google's shared keyless quota and tells you why.
 
+### Optional: Romanian bookshops (recommended for Romanian books)
+
+Many Romanian editions aren't in Google Books or Open Library. A small, free lookup service you run on Cloudflare lets Pagelog read Romanian bookshop and publisher pages. It also enables **Share → Pagelog** from any book page in Chrome. Setup takes about 10 minutes; see [`worker/README.md`](worker/README.md). Then paste its address into **Settings → Romanian bookshops**.
+
+When a book can't be found anywhere, Pagelog offers a web search for the ISBN, import from a link, or a quick manual entry with a photo of the cover taken with your camera.
+
 ## Your data
 
-Everything is stored in the browser's local storage on your phone. Export a backup from Settings now and then, and before switching phones: **Settings → Backup**, then **Restore** on the new phone.
+Everything is stored in the browser's storage on your phone, including cover photos you take. Backups include the photos. Export a backup from Settings now and then, and before switching phones: **Settings → Backup**, then **Restore** on the new phone.
 
 ## Tech
 

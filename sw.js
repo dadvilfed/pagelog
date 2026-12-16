@@ -1,9 +1,9 @@
 /* Pagelog service worker: offline app shell. Network-first for the app's own files so updates
    arrive as soon as you're online; cached copy when offline. Book APIs and covers are never cached here. */
-const CACHE = 'pagelog-v2';
+const CACHE = 'pagelog-v3';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
-  './js/app.js', './js/actions.js', './js/api.js', './js/charts.js', './js/icons.js', './js/isbn.js', './js/scanner.js', './js/stats.js', './js/store.js', './js/ui.js',
+  './js/app.js', './js/actions.js', './js/api.js', './js/charts.js', './js/icons.js', './js/images.js', './js/isbn.js', './js/scanner.js', './js/stats.js', './js/store.js', './js/ui.js',
   './js/views/add.js', './js/views/book.js', './js/views/collection.js', './js/views/editions.js', './js/views/home.js', './js/views/library.js',
   './js/views/settings.js', './js/views/sheets.js', './js/views/stats.js',
   './fonts/figtree-latin-wght-normal.woff2', './fonts/figtree-latin-ext-wght-normal.woff2',

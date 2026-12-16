@@ -1,6 +1,6 @@
 /* Home: what you're reading, goal, up next, recently finished. */
 import { S, allBooks, isRead, pct, lastFinishedKey, openRead, today, daysBetween } from '../store.js';
-import { esc, icon, cover, fmtNum, fmtRating, emptyState, plural } from '../ui.js';
+import { esc, icon, cover, coverSrc, fmtNum, fmtRating, emptyState, plural } from '../ui.js';
 import { computeStats } from '../stats.js';
 
 export function bcard(b, { sub = '' } = {}) {
@@ -14,7 +14,7 @@ export function bcard(b, { sub = '' } = {}) {
 function nowCard(b) {
   const P = b.pages || 0, p = pct(b), r = openRead(b);
   const day = r ? daysBetween(r.start, today()) + 1 : null;
-  return `<div class="nowcard"><div class="glow">${b.cover ? `<img src="${esc(b.cover)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</div>
+  return `<div class="nowcard"><div class="glow">${b.cover ? `<img src="${esc(coverSrc(b))}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : ''}</div>
     <a href="#/book/${b.id}" style="width:84px;flex:0 0 auto">${cover(b)}</a>
     <div class="grow"><a href="#/book/${b.id}"><div class="t clamp2">${esc(b.title)}</div><div class="a ellip">${esc(b.authors.join(', '))}</div></a>
       <div class="pg"><span><b class="num">${fmtNum(b.page)}</b>${P ? ` / ${fmtNum(P)}` : ' pages'}</span><span>${P ? p + '%' : ''}${day ? ` · day ${day}` : ''}</span></div>

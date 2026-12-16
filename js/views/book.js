@@ -74,13 +74,15 @@ export function render(ctx) {
       ${b.published ? `<dt>Published</dt><dd>${esc(b.published)}</dd>` : ''}
       ${b.language ? `<dt>Language</dt><dd>${esc(langName(b.language))}</dd>` : ''}
       ${b.format ? `<dt>Format</dt><dd>${esc(b.format)}</dd>` : ''}
+      ${b.translator ? `<dt>Translator</dt><dd>${esc(b.translator)}</dd>` : ''}
+      ${b.originalTitle && b.originalTitle.toLowerCase() !== b.title.toLowerCase() ? `<dt>Original title</dt><dd>${esc(b.originalTitle)}</dd>` : ''}
       <dt>Pages</dt><dd>${b.pages ? fmtNum(b.pages) : '<span class="faint">unknown — tap Edit</span>'}</dd>
       <dt>ISBN-13</dt><dd class="num">${b.isbn13 ? fmtIsbn(b.isbn13) : '—'}</dd>
       ${b.isbn10 ? `<dt>ISBN-10</dt><dd class="num">${esc(b.isbn10)}</dd>` : ''}
       <dt>Added</dt><dd>${fmtDate(b.added.slice(0, 10))}</dd>
     </dl>
     <div class="btns mt16"><button class="btn sm" data-a="chgEd" data-id="${b.id}">${icon('editions')}Change edition</button><button class="btn sm" data-a="edit" data-id="${b.id}">${icon('edit')}Edit details</button></div>
-    <div class="tiny faint mt12">${b.src.gb ? `<a href="https://books.google.com/books?id=${esc(b.src.gb)}" target="_blank" rel="noopener">Google Books ↗</a>` : ''}${b.src.gb && b.src.ol ? ' · ' : ''}${b.src.ol ? `<a href="https://openlibrary.org${esc(b.src.ol)}" target="_blank" rel="noopener">Open Library ↗</a>` : ''}${b.src.manual ? 'Added manually' : ''}</div></div>
+    <div class="tiny faint mt12">${b.src.gb ? `<a href="https://books.google.com/books?id=${esc(b.src.gb)}" target="_blank" rel="noopener">Google Books ↗</a>` : ''}${b.src.gb && b.src.ol ? ' · ' : ''}${b.src.ol ? `<a href="https://openlibrary.org${esc(b.src.ol)}" target="_blank" rel="noopener">Open Library ↗</a>` : ''}${(b.src.ro || []).length ? `${b.src.gb || b.src.ol ? ' · ' : ''}<a href="${esc(b.src.ro[0])}" target="_blank" rel="noopener">${esc(new URL(b.src.ro[0]).hostname.replace(/^www\./, ''))} ↗</a>` : ''}${b.src.manual ? 'Added manually' : ''}</div></div>
     ${b.description ? `<div class="section-label">About</div><div class="card"><div class="desc" id="dsc" data-a="desc">${esc(b.description).replace(/\n/g, '<br>')}</div></div>` : ''}
     <button class="btn ghost danger block mt24" data-a="remove" data-id="${b.id}">${icon('trash')}Remove from library</button>`;
   return { top: '', body, bare: true };

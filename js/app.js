@@ -3,6 +3,7 @@ import { S, onChange, commit, getBook } from './store.js';
 import { esc, icon, initSheets, handlePop, bindStars, fmtRating, fixDesc } from './ui.js';
 import { ACTIONS, nav } from './actions.js';
 import { scannerPop, openScanner } from './scanner.js';
+import { preloadCovers, gcCovers, isLocalCover } from './images.js';
 import * as Home from './views/home.js';
 import * as Library from './views/library.js';
 import * as Coll from './views/collection.js';
@@ -85,4 +86,16 @@ window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); window
 if (navigator.storage?.persist) navigator.storage.persisted().then(p => { if (!p) navigator.storage.persist().catch(() => {}); });
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 
-render(false);
+// Android "Share → Pagelog" from a book page arrives as ./?title=…&text=…&url=…
+(function handleShare() {
+  const q = new URLSearchParams(location.search);
+  if (!q.has('url') && !q.has('text') && !q.has('title')) return;
+  const found = [q.get('url'), q.get('text'), q.get('title')].map(v => (v || '').match(/https?:\/\/\S+/)).find(Boolean);
+  history.replaceState(null, '', location.pathname + (found ? '#/add?import=' + encodeURIComponent(found[0]) : '#/add'));
+})();
+
+preloadCovers().finally(() => {
+  render(false);
+  const used = new Set(Object.values(S.books).flatMap(b => [b.cover, ...(b.covers || [])]).filter(isLocalCover));
+  setTimeout(() => gcCovers(used), 3000);
+});

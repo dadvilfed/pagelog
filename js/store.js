@@ -97,6 +97,7 @@ export function addBook(ed, { listId = null, cats = [] } = {}) {
     publisher: ed.publisher || '', published: ed.published || '', pages: ed.pages || 0, pagesAlt: ed.pagesAlt || null,
     format: ed.format || '', language: ed.language || '', cover: ed.cover || '', covers: ed.covers || [],
     description: ed.description || '', src: ed.src || {}, subjects: ed.subjects || [],
+    translator: ed.translator || '', originalTitle: ed.originalTitle || '',
     status: 'tbr', page: 0, rating: 0, reads: [], log: [], cats: [...cats], series: null,
     added: now, updated: now
   };
@@ -109,7 +110,7 @@ export function addBook(ed, { listId = null, cats = [] } = {}) {
 export function replaceEdition(b, ed) {
   const keep = ['id', 'status', 'page', 'rating', 'reads', 'log', 'cats', 'series', 'added'];
   const fields = ['isbn13', 'isbn10', 'title', 'subtitle', 'authors', 'publisher', 'published', 'pages', 'pagesAlt',
-    'format', 'language', 'cover', 'covers', 'description', 'src', 'subjects'];
+    'format', 'language', 'cover', 'covers', 'description', 'src', 'subjects', 'translator', 'originalTitle'];
   for (const f of fields) if (!keep.includes(f)) b[f] = ed[f] ?? (Array.isArray(b[f]) ? [] : (typeof b[f] === 'number' ? 0 : ''));
   if (!b.isbn10 && b.isbn13) b.isbn10 = to10(b.isbn13);
   if (b.pages && b.page > b.pages) b.page = b.pages;

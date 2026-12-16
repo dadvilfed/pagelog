@@ -180,13 +180,14 @@ export function fromOLEdition(e, { authors = [], workKey = null, editionCount = 
 
 /** Merge two records of the SAME edition. Page counts that disagree are kept side by side. */
 function mergeInto(a, b) {
-  for (const f of ['title', 'subtitle', 'publisher', 'format', 'language', 'description', 'isbn10', 'isbn13', 'workKey'])
+  for (const f of ['title', 'subtitle', 'publisher', 'format', 'language', 'description', 'isbn10', 'isbn13', 'workKey', 'translator', 'originalTitle'])
     if (!a[f] && b[f]) a[f] = b[f];
   if (b.published && (!a.published || (b.published.length > a.published.length && yearOf(b.published) === yearOf(a.published)))) a.published = b.published;
   a.year = a.year || b.year;
   if (!a.authors.length && b.authors.length) a.authors = b.authors;
   a.pagesBy = { ...(b.pagesBy || {}), ...(a.pagesBy || {}) };
-  a.pages = a.pagesBy.ol || a.pagesBy.gb || a.pages || b.pages || 0;   // library-catalogue counts are usually the printed count
+  // printed page counts: library catalogue first, then bookshops, then Google (often the ebook count)
+  a.pages = a.pagesBy.ol || a.pagesBy.ro || a.pagesBy.gb || a.pages || b.pages || 0;
   a.pagesAlt = new Set(Object.values(a.pagesBy)).size > 1 ? { ...a.pagesBy } : null;
   const covs = [...b.covers, ...a.covers];
   a.covers = [...new Set(covs)];
@@ -194,11 +195,12 @@ function mergeInto(a, b) {
   a.subjects = [...new Set([...(a.subjects || []), ...(b.subjects || [])])].slice(0, 12);
   a.src = { ...a.src, ...Object.fromEntries(Object.entries(b.src).filter(([, v]) => v)) };
   a.sources = [...new Set([...a.sources, ...b.sources])];
+  if (b.roSites) a.roSites = [...new Set([...(a.roSites || []), ...b.roSites])];
   a.editionCount = Math.max(a.editionCount || 0, b.editionCount || 0) || null;
   if (a.isbn13) a.key = 'isbn:' + a.isbn13;
   return a;
 }
-const clone = e => ({ ...e, pagesBy: { ...(e.pagesBy || {}) }, covers: [...e.covers], sources: [...e.sources], src: { ...e.src }, authors: [...e.authors], subjects: [...(e.subjects || [])] });
+const clone = e => ({ ...e, roSites: e.roSites ? [...e.roSites] : undefined, pagesBy: { ...(e.pagesBy || {}) }, covers: [...e.covers], sources: [...e.sources], src: { ...e.src }, authors: [...e.authors], subjects: [...(e.subjects || [])] });
 export function mergeEds(list) {
   const map = new Map(), out = [];
   for (const e of list) {
@@ -218,7 +220,7 @@ const OL_SEARCH_FIELDS = 'key,title,author_name,first_publish_year,edition_count
  * Resolves { exact: Ed|null, close: Ed[], errors: {gb?, ol?} }.
  */
 export async function lookupIsbn(isbn13, onUpdate = () => {}) {
-  const res = { exact: null, close: [], errors: {}, pending: 2 };
+  const res = { exact: null, close: [], errors: {}, pending: 2, roChecked: false };
   const parts = [];
   const emit = () => {
     const merged = mergeEds(parts.filter(p => p.isbn13 === isbn13));
@@ -247,8 +249,51 @@ export async function lookupIsbn(isbn13, onUpdate = () => {}) {
     parts.push(e);
   }).catch(e => { res.errors.ol = e; })
     .finally(() => { res.pending--; emit(); });
-  await Promise.all([gbP, olP]);
+  // Romanian bookshops (via your lookup service): straight away for Romanian/Moldovan ISBNs,
+  // otherwise only when neither catalogue knows the ISBN.
+  const roJob = () => {
+    res.pending++; emit();
+    return roLookup(isbn13)
+      .then(r => { res.roChecked = true; if (r?.found && r.record) parts.push(fromRO(r, isbn13)); })
+      .catch(e => { res.errors.ro = e; })
+      .finally(() => { res.pending--; emit(); });
+  };
+  const jobs = [gbP, olP];
+  if (lookupUrl() && isRomanianIsbn(isbn13)) jobs.push(roJob());
+  await Promise.all(jobs);
+  if (lookupUrl() && !isRomanianIsbn(isbn13) && !res.exact) await roJob();
   return res;
+}
+
+/* ---------- your bookshop lookup service (Cloudflare Worker) ---------- */
+export const isRomanianIsbn = i => /^978(973|606|9975)/.test(i);
+export const lookupUrl = () => (S.settings.lookupUrl || '').trim().replace(/\/+$/, '');
+export function roLookup(isbn13) {
+  const base = lookupUrl(); if (!base) return Promise.resolve(null);
+  return fetchJSON(`${base}/isbn/${isbn13}`, 'Bookshop lookup', { timeout: 16000 });
+}
+export function importPage(url) {
+  const base = lookupUrl(); if (!base) return Promise.reject(new ApiError('No lookup service set up', -1, 'Bookshop lookup'));
+  return fetchJSON(`${base}/page?url=${encodeURIComponent(url)}`, 'Bookshop lookup', { timeout: 16000 });
+}
+export function testLookup(base) {
+  return fetchJSON(`${base.trim().replace(/\/+$/, '')}/isbn/9786064029348`, 'Bookshop lookup', { timeout: 16000, noCache: true });
+}
+export function fromRO(res, fallbackIsbn = null) {
+  const r = res.record || {};
+  const isbn13 = anyTo13([r.isbn, res.isbn, fallbackIsbn].filter(Boolean));
+  const sites = (res.sources || []).map(s => s.site);
+  return {
+    key: isbn13 ? 'isbn:' + isbn13 : 'ro:' + ((res.sources || [])[0]?.url || r.title),
+    isbn13, isbn10: isbn13 ? to10(isbn13) : null,
+    title: tidy(r.title), subtitle: tidy(r.subtitle), authors: r.authors || [],
+    publisher: r.publisher || '', published: r.published || (r.year ? String(r.year) : ''), year: r.year || yearOf(r.published),
+    pages: r.pages || 0, pagesBy: r.pages ? { ro: r.pages } : {}, pagesAlt: null,
+    format: r.format || '', language: r.language || '', translator: r.translator || '', originalTitle: r.originalTitle || '',
+    cover: r.cover || '', covers: r.covers?.length ? r.covers : (r.cover ? [r.cover] : []),
+    description: (r.description || '').slice(0, 3000), subjects: [],
+    src: { ro: (res.sources || []).map(s => s.url) }, sources: ['ro'], roSites: sites, editionCount: null, workKey: null
+  };
 }
 
 /** Free-text search across both catalogues. Results are editions; OL ones know their work + edition count. */

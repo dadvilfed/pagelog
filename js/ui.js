@@ -1,6 +1,7 @@
 /* Shared UI helpers: escaping, icons, covers, stars, sheets, toasts, formatting. */
 import { ICONS } from './icons.js';
 import { coverAt, langName } from './api.js';
+import { isLocalCover, localCoverUrl } from './images.js';
 
 export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 export const icon = (n, cls = '') => `<svg class="i ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICONS[n] || ''}</svg>`;
@@ -25,11 +26,12 @@ export function genBg(title) {
   const hue = h % 360, hue2 = (hue + 25 + (h >> 9) % 40) % 360;
   return `linear-gradient(155deg,hsl(${hue} 42% 34%),hsl(${hue2} 48% 17%))`;
 }
+export const coverSrc = (b, size = 'M') => isLocalCover(b.cover) ? localCoverUrl(b.cover) : coverAt(b.cover, size);
 /** Book or edition cover with a generated fallback that shows through when there is no image or it fails. */
 export function cover(b, { size = 'M', cls = '', style = '' } = {}) {
   const title = b.title || 'Untitled';
   const au = (b.authors || [])[0] || '';
-  const url = coverAt(b.cover, size);
+  const url = coverSrc(b, size);
   return `<div class="cover ${cls}" style="${style}"><div class="gen" style="background:${genBg(title)}"><div class="gt">${esc(title)}</div><div class="ga">${esc(au)}</div></div>${url ? `<img src="${esc(url)}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" onerror="this.remove()" style="position:relative;z-index:1">` : ''}</div>`;
 }
 

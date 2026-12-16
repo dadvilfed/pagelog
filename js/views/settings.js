@@ -1,15 +1,24 @@
 /* Settings: goal, search language, Google Books key, categories, backup/restore, install. */
 import { S, commit, replaceState, resetAll, allBooks, isRead, doneReads, lastFinishedKey, listsOf, allCategories, addCategory, renameCategory, deleteCategory, PRESET_CATS } from '../store.js';
 import { esc, icon, toast, confirmSheet, promptSheet, openSheet, closeSheet, fmtNum, langName } from '../ui.js';
-import { testGBKey, resetKeyState, gbState } from '../api.js';
+import { testGBKey, resetKeyState, gbState, testLookup } from '../api.js';
+import { exportCovers, importCovers } from '../images.js';
+const WORKER_CODE = 'https://github.com/dadvilfed/pagelog/blob/main/worker/pagelog-lookup.js';
+let lookTest = null;
 import { explainGB } from './add.js';
 import { actions } from '../actions.js';
 
-export const VERSION = '1.1.1';
+export const VERSION = '1.2.0';
 let keyTest = null;   // { ok, html } shown under the key field
 let persisted = null;
 if (navigator.storage?.persisted) navigator.storage.persisted().then(v => { persisted = v; });
 
+function lookTestHtml() {
+  if (!lookTest) return '';
+  if (lookTest === 'loading') return `<div class="loadrow" style="padding:8px"><div class="spinner"></div>Asking your lookup service for a test book…</div>`;
+  if (lookTest.ok) return `<div class="note" style="border-color:rgba(114,199,156,.45)">${icon('check')}<span><b>It works.</b> ${lookTest.found ? `Found <i>${esc(lookTest.title)}</i> via ${esc(lookTest.sites)}.` : `The service answered, but no bookshop page confirmed the test ISBN right now. Open <a href="${esc(lookTest.debug)}" target="_blank" rel="noopener">the diagnostics page</a> to see which shops answered.`}</span></div>`;
+  return `<div class="note warn">${icon('alert')}<span><b>No answer from that address.</b> ${esc(lookTest.msg)}. Check the address ends in <code>.workers.dev</code>, and that you pressed Deploy after pasting the code.</span></div>`;
+}
 function keyTestHtml() {
   const aq = (S.settings.gbKey || '').trim().startsWith('AQ.') && (!keyTest || keyTest === 'loading') ? `<div class="note warn mb8">${icon('alert')}<span>This key starts with <code>AQ.</code>, so it's bound to a service account, and Google Books usually refuses those. Create a <b>standard</b> key (starts with <code>AIza</code>): Credentials → Create credentials → API key, and leave <b>“Authenticate API calls through a service account”</b> unticked.</span></div>` : '';
   return aq + keyTestBody();
@@ -56,6 +65,23 @@ export function render() {
         </ol></details>
     </div>
 
+    <div class="section-label" id="lookup">Romanian bookshops</div>
+    <div class="card">
+      <div class="small muted">Many Romanian editions aren't in Google Books or Open Library, but Romanian bookshops and publishers list them with pages, publisher, year, translator and cover. Phones can't read other websites directly, so Pagelog asks a tiny <b>lookup service you own</b> (free on Cloudflare) to read them. It also powers <b>Share → Pagelog</b> from any book page in Chrome.</div>
+      <div class="field mt12" style="margin-bottom:8px"><label>Lookup service address</label>
+        <div class="row"><input class="input grow" id="lkurl" type="url" inputmode="url" autocomplete="off" spellcheck="false" value="${esc(s.lookupUrl || '')}" placeholder="https://pagelog-lookup.….workers.dev" data-change="setlookup">
+        <button class="btn" data-a="testlookup" ${s.lookupUrl ? '' : 'disabled'}>${icon('check')}Test</button></div></div>
+      <div id="looktest">${lookTestHtml()}</div>
+      <details class="small muted" ${s.lookupUrl ? '' : 'open'}><summary style="cursor:pointer;color:var(--accent2);font-weight:650">Set it up (about 10 minutes, easiest on a computer)</summary>
+        <ol style="padding-left:18px;line-height:1.65;margin:8px 0 0">
+          <li>Create a free account at <b>dash.cloudflare.com</b> (no card needed).</li>
+          <li>Go to <b>Workers &amp; Pages → Create</b>, start from the <b>Hello World</b> worker, name it <code>pagelog-lookup</code> and press <b>Deploy</b>.</li>
+          <li>Press <b>Edit code</b>, delete everything in the editor, paste the code from <a href="${WORKER_CODE}" target="_blank" rel="noopener"><b>worker/pagelog-lookup.js</b></a> (use the copy button on that page) and press <b>Deploy</b> again.</li>
+          <li>Copy the worker's address (it ends in <code>.workers.dev</code>), paste it above and tap <b>Test</b>.</li>
+        </ol>
+        <div class="tiny faint mt8">The free plan allows 100,000 lookups a day. Only the ISBN, or the page address you share, is sent to it.</div></details>
+    </div>
+
     <div class="section-label" id="cats">Categories</div>
     <div class="card">
       <div class="chips">${cats.map(c => `<button class="chip" data-a="catedit" data-v="${esc(c)}">${esc(c)}<span class="faint">${fmtNum(books.filter(b => b.cats.includes(c)).length)}</span></button>`).join('')}
@@ -93,11 +119,13 @@ export function mount(root) {
       if (!d || typeof d !== 'object' || !d.books) throw new Error('Not a Pagelog backup');
       const n = Object.keys(d.books).length;
       if (!(await confirmSheet({ title: 'Restore this backup?', text: `It contains ${fmtNum(n)} books. Everything currently in Pagelog on this phone will be replaced.`, ok: 'Replace & restore', danger: true }))) return;
+      if (data.covers) await importCovers(data.covers);
       replaceState(d); toast(`Restored ${fmtNum(n)} books`);
     } catch (e) { toast('That file isn’t a Pagelog backup'); }
     f.value = '';
   };
-  if (location.hash.includes('#cats')) setTimeout(() => document.getElementById('cats')?.scrollIntoView({ block: 'start' }), 50);
+  const anchor = (location.hash.match(/#(cats|lookup)$/) || [])[1];
+  if (anchor) setTimeout(() => document.getElementById(anchor)?.scrollIntoView({ block: 'start' }), 60);
 }
 
 function download(name, text, type) {
@@ -111,6 +139,21 @@ const csvCell = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${
 actions({
   setgoal: (d, el) => { S.settings.goal = Math.max(0, Math.round(+el.value || 0)); commit(); toast(S.settings.goal ? `Goal: ${S.settings.goal} books a year` : 'Goal removed'); },
   setlang: (d, el) => { S.settings.lang = el.value; commit(); },
+  setlookup: (d, el) => {
+    let v = el.value.trim(); if (v && !/^https?:\/\//.test(v)) v = 'https://' + v;
+    S.settings.lookupUrl = v.replace(/\/+$/, ''); lookTest = null; commit(); toast(v ? 'Lookup service saved' : 'Lookup service removed');
+  },
+  testlookup: async () => {
+    const inp = document.getElementById('lkurl'); let v = (inp?.value || S.settings.lookupUrl || '').trim();
+    if (!v) return; if (!/^https?:\/\//.test(v)) v = 'https://' + v;
+    S.settings.lookupUrl = v.replace(/\/+$/, '');
+    lookTest = 'loading'; document.getElementById('looktest').innerHTML = lookTestHtml();
+    try {
+      const r = await testLookup(v);
+      lookTest = { ok: true, found: !!r.found, title: r.record?.title || '', sites: (r.sources || []).map(s => s.site).join(', '), debug: S.settings.lookupUrl + '/debug?isbn=9786064029348' };
+    } catch (e) { lookTest = { ok: false, msg: e.status === 403 ? 'The service refused this app (check ALLOWED_ORIGINS in the code)' : e.message }; }
+    commit();
+  },
   setkey: (d, el) => { S.settings.gbKey = el.value.trim(); keyTest = null; resetKeyState(); commit(); toast(S.settings.gbKey ? 'API key saved' : 'API key removed'); },
   testkey: async () => {
     const inp = document.getElementById('gbkey');
@@ -122,11 +165,11 @@ actions({
     keyTest = r.ok ? { ok: true, title: r.title } : { ok: false, html: explainGB(r.error).html };
     commit();
   },
-  export: () => { download(`pagelog-backup-${stamp()}.json`, JSON.stringify({ pagelog: 1, exported: new Date().toISOString(), data: S }, null, 1), 'application/json'); toast('Backup downloaded'); },
+  export: async () => { const covers = await exportCovers(); download(`pagelog-backup-${stamp()}.json`, JSON.stringify({ pagelog: 1, exported: new Date().toISOString(), data: S, covers }), 'application/json'); toast('Backup downloaded'); },
   import: () => document.getElementById('impf').click(),
   csv: () => {
-    const head = ['Title', 'Subtitle', 'Authors', 'ISBN-13', 'Publisher', 'Published', 'Pages', 'Format', 'Language', 'Status', 'Current page', 'Rating', 'Times read', 'Read before Pagelog', 'Last finished', 'Categories', 'Series', 'Series #', 'Lists', 'Added'];
-    const rows = allBooks().map(b => [b.title, b.subtitle, b.authors.join('; '), b.isbn13, b.publisher, b.published, b.pages, b.format, b.language, b.status, b.page, b.rating || '',
+    const head = ['Title', 'Subtitle', 'Authors', 'Translator', 'ISBN-13', 'Publisher', 'Published', 'Pages', 'Format', 'Language', 'Status', 'Current page', 'Rating', 'Times read', 'Read before Pagelog', 'Last finished', 'Categories', 'Series', 'Series #', 'Lists', 'Added'];
+    const rows = allBooks().map(b => [b.title, b.subtitle, b.authors.join('; '), b.translator || '', b.isbn13, b.publisher, b.published, b.pages, b.format, b.language, b.status, b.page, b.rating || '',
       doneReads(b).length, b.reads.some(r => r.pre) ? 'yes' : '', lastFinishedKey(b).replace(/^0000.*/, ''), b.cats.join('; '), b.series ? S.series[b.series.id]?.name : '', b.series?.n ?? '',
       listsOf(b.id).map(l => l.name).join('; '), b.added.slice(0, 10)]);
     download(`pagelog-${stamp()}.csv`, '﻿' + [head, ...rows].map(r => r.map(csvCell).join(',')).join('\n'), 'text/csv');

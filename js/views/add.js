@@ -1,6 +1,7 @@
 /* Add a book: search (title / author / ISBN), scan, exact-edition preview. */
 import { S, commit, addBook, findByIsbn, startReading, createList, today } from '../store.js';
-import { lookupIsbn, searchText, enrich, langName, gbState } from '../api.js';
+import { lookupIsbn, searchText, enrich, langName, gbState, lookupUrl, importPage, fromRO } from '../api.js';
+import { pickCoverPhoto } from '../images.js';
 import { looksLikeIsbn, parseIsbn, fmtIsbn, to10 } from '../isbn.js';
 import { esc, icon, cover, openSheet, setSheet, closeSheet, toast, fmtNum, seg, emptyState, fixDesc } from '../ui.js';
 import { actions, nav } from '../actions.js';
@@ -38,7 +39,8 @@ export function edCard(e, { tags = '', act = 'preview', extra = '' } = {}) {
 export const getEd = k => st.eds.get(k);
 export const rememberEd = e => st.eds.set(e.key, e);
 
-const srcTags = e => (e.sources || []).map(s => `<span class="tg">${s === 'gb' ? 'Google Books' : 'Open Library'}</span>`).join('');
+const srcTags = e => (e.sources || []).map(s => `<span class="tg">${s === 'gb' ? 'Google Books' : s === 'ol' ? 'Open Library'
+  : esc((e.roSites || []).length ? (e.roSites.slice(0, 2).join(', ') + (e.roSites.length > 2 ? ` +${e.roSites.length - 2}` : '')) : 'Bookshops')}</span>`).join('');
 /** Turn a Google Books refusal into a plain explanation (HTML). */
 export function explainGB(e) {
   const r = String(e.reason || '').toUpperCase(), m = e.gmsg || '';
@@ -74,11 +76,55 @@ function errNote(errors) {
     out.push(`<b>Your Google Books key isn't working</b>, so these results came through Google's shared quota, which can run out. ${explainGB(ke).html} Use <b>Settings → Test key</b> to check the fix.`);
   }
   if (errors?.ol) out.push(`Open Library couldn't be reached (${esc(errors.ol.message)}).`);
+  if (errors?.ro) out.push(`Your bookshop lookup service didn't answer (${esc(errors.ro.message)}). Check its address in <b>Settings → Romanian bookshops</b>.`);
   return out.map(t => `<div class="note warn mt8">${icon('alert')}<span>${t}</span></div>`).join('');
 }
 
+function notFoundActions(isbn, ro) {
+  return `<div class="col mt12" style="gap:8px">
+    <a class="btn block" href="https://www.google.com/search?q=${encodeURIComponent(isbn)}" target="_blank" rel="noopener">${icon('search')}Search the web for ${fmtIsbn(isbn)}</a>
+    <button class="btn block" data-a="importlink">${icon('ext')}Import from a book page link</button>
+    <button class="btn primary block" data-a="manual" data-isbn="${isbn}">${icon('plus')}Add manually (with a cover photo)</button>
+    ${ro ? '' : `<a class="btn ghost block" href="#/settings#lookup">${icon('sliders')}Set up the bookshop lookup</a>`}
+    <div class="tiny faint center">Found it on a bookshop site? In Chrome tap <b>Share → Pagelog</b> and it’s imported${ro ? '' : ' (needs the bookshop lookup)'}.</div></div>`;
+}
+
+/* ---------- import a book page (shared from Chrome or pasted) ---------- */
+export function importSheet(prefill = '') {
+  const draw = (state = '', url = prefill) => setSheet(`<h2>Import from a link</h2>
+    <div class="sheet-sub">Paste the address of the book's page on a bookshop or publisher site. Pagelog reads the title, authors, publisher, pages, year and cover from it.</div>
+    ${lookupUrl() ? '' : `<div class="note warn mt12">${icon('alert')}<span>This needs your free <b>bookshop lookup</b> service (phones can't read other sites directly). Set it up in <a href="#/settings#lookup" data-x="settings"><b>Settings → Romanian bookshops</b></a>.</span></div>`}
+    <div class="field mt16"><label>Book page address</label><input class="input" id="iu" type="url" inputmode="url" placeholder="https://…" value="${esc(url)}"></div>
+    ${state === 'loading' ? `<div class="loadrow"><div class="spinner"></div>Reading the page…</div>` : state ? `<div class="note warn">${icon('alert')}<span>${state}</span></div>` : ''}
+    <div class="sheetfoot"><button class="btn" data-x="cancel">Cancel</button><button class="btn primary" data-x="go" ${lookupUrl() ? '' : 'disabled'}>${icon('download')}Import</button></div>`);
+  openSheet('', { mount: el => {
+    el.onclick = async e => {
+      const x = e.target.closest('[data-x]')?.dataset.x;
+      if (x === 'cancel') closeSheet();
+      if (x === 'settings') { e.preventDefault(); await closeSheet(); nav.go('#/settings#lookup'); }
+      if (x === 'go') {
+        const u = (el.querySelector('#iu').value.match(/https?:\/\/\S+/) || [''])[0];
+        if (!u) { draw('That doesn’t look like a web address.', el.querySelector('#iu').value); return; }
+        draw('loading', u);
+        try {
+          const r = await importPage(u);
+          if (!r.found) { draw(`Couldn’t read a book from that page${r.error ? ` (${esc(r.error)})` : ''}. Try the shop’s product page itself, or add it manually.`, u); return; }
+          const ed = fromRO(r);
+          if (ed.isbn13 && findByIsbn(ed.isbn13)) { draw('That edition is already in your library.', u); return; }
+          rememberEd(ed);
+          preview(ed);
+        } catch (err) { draw(`The lookup service didn’t answer (${esc(err.message)}).`, u); }
+      }
+    };
+    setTimeout(() => { const i = el.querySelector('#iu'); if (i && !i.value) i.focus(); }, 80);
+  } });
+  draw();
+}
+
 /* ---------- view ---------- */
+let lastImport = '';
 export function render(ctx) {
+  if (ctx.query.import && ctx.query.import !== lastImport) { lastImport = ctx.query.import; queueMicrotask(() => importSheet(ctx.query.import)); }
   if (ctx.query.isbn && ctx.query.isbn !== st.isbn) { st.q = ctx.query.isbn; queueMicrotask(() => runSearch(true)); }
   else if (ctx.query.q && ctx.query.q !== st.q) { st.q = ctx.query.q; queueMicrotask(() => runSearch(true)); }
   const lang = S.settings.lang || '';
@@ -102,7 +148,8 @@ function resultsHtml() {
       <button class="scanhero" data-a="scanbatch" style="width:100%;text-align:left;margin-top:10px;background:var(--panel);border-color:var(--line)"><div class="ic" style="background:var(--high);color:var(--text)">${icon('series')}</div><div class="grow"><b>Shelf scan</b><span>Scan many books in a row, then add them all at once — great for books you've already read.</span></div>${icon('right')}</button>
       <div class="section-label">Tips</div>
       <div class="note">${icon('info')}<span>Typing a 10- or 13-digit ISBN looks up that exact edition. A title search shows editions; tap <b>“editions ›”</b> to browse every printing, translation and format of a work.</span></div>
-      <div class="note mt8">${icon('edit')}<span>Not in any catalogue? <button class="tg acc" data-a="manual">Add it manually</button></span></div>`;
+      <div class="note mt8">${icon('ext')}<span>Found the book on a bookshop site? <button class="tg acc" data-a="importlink">Import from a link</button>, or in Chrome tap <b>Share → Pagelog</b>.</span></div>
+      <div class="note mt8">${icon('edit')}<span>Not anywhere online? <button class="tg acc" data-a="manual">Add it manually</button> with a photo of the cover.</span></div>`;
   }
   if (st.mode === 'isbn') {
     const r = st.res;
@@ -114,8 +161,11 @@ function resultsHtml() {
       if (r.pending) h += `<div class="loadrow"><div class="spinner"></div>Cross-checking the other catalogue…</div>`;
       h += `<button class="btn ghost block mt8" data-a="editions" data-k="${esc(r.exact.key)}">${icon('editions')}Not this one? Browse other editions</button>`;
     } else {
-      h += emptyState('barcode', 'Not in the catalogues yet', 'Neither Google Books nor Open Library has this ISBN. You can add the book yourself — it takes a few seconds.',
-        `<button class="btn primary" data-a="manual" data-isbn="${st.isbn}">${icon('plus')}Add manually</button>`);
+      const ro = !!lookupUrl();
+      h += emptyState('barcode', 'Not found yet', ro
+        ? 'Google Books, Open Library and the Romanian bookshops your lookup service checks don’t list this ISBN.'
+        : 'Neither Google Books nor Open Library has this ISBN. Romanian bookshops usually do — set up the free <b>bookshop lookup</b> in Settings to search them too.', '');
+      h += notFoundActions(st.isbn, ro);
     }
     if (r.close?.length) h += `<div class="section-label">Close matches</div>` + r.close.map(e => edCard(e, { tags: '<span class="tg">ISBN differs</span>' })).join('');
     return h + errNote(r.errors);
@@ -179,6 +229,8 @@ export function preview(ed0, { onPick, pickLabel } = {}) {
         ${ed.published ? `<dt>Published</dt><dd>${esc(ed.published)}</dd>` : ''}
         ${ed.language ? `<dt>Language</dt><dd>${esc(langName(ed.language))}</dd>` : ''}
         ${ed.format ? `<dt>Format</dt><dd>${esc(ed.format)}</dd>` : ''}
+        ${ed.translator ? `<dt>Translator</dt><dd>${esc(ed.translator)}</dd>` : ''}
+        ${ed.originalTitle && ed.originalTitle.toLowerCase() !== ed.title.toLowerCase() ? `<dt>Original title</dt><dd>${esc(ed.originalTitle)}</dd>` : ''}
         <dt>ISBN-13</dt><dd class="num">${ed.isbn13 ? fmtIsbn(ed.isbn13) : '—'}</dd>
         ${ed.isbn10 ? `<dt>ISBN-10</dt><dd class="num">${esc(ed.isbn10)}</dd>` : ''}
       </dl></div>
@@ -240,11 +292,18 @@ export function manualSheet(isbn = '') {
     <div class="field"><label>Publisher</label><input class="input" id="m_pub"></div>
     <div class="two"><div class="field"><label>ISBN</label><input class="input" id="m_i" inputmode="numeric" value="${esc(isbn)}"></div>
       <div class="field"><label>Language</label><input class="input" id="m_l" placeholder="ro, en…" maxlength="3" value="${esc(S.settings.lang || '')}"></div></div>
+    <div class="field"><label>Cover</label><div class="row"><div id="m_cv" style="width:54px"></div><button class="btn grow" data-x="photo">${icon('camera')}Take a photo of the cover</button></div></div>
     <div class="sheetfoot"><button class="btn" data-x="cancel">Cancel</button><button class="btn primary" data-x="go">Continue</button></div>`,
     { mount: el => {
+      let photo = '';
       setTimeout(() => el.querySelector('#m_t').focus(), 80);
       el.onclick = async e => {
         const x = e.target.closest('[data-x]')?.dataset.x;
+        if (x === 'photo') {
+          const id = await pickCoverPhoto();
+          if (id) { photo = id; el.querySelector('#m_cv').innerHTML = cover({ title: el.querySelector('#m_t').value || '?', cover: id }); }
+          return;
+        }
         if (x === 'cancel') closeSheet();
         if (x === 'go') {
           const v = id => el.querySelector(id).value.trim();
@@ -252,7 +311,7 @@ export function manualSheet(isbn = '') {
           const p = parseIsbn(v('#m_i'));
           const ed = { key: 'manual:' + Date.now(), title: v('#m_t'), subtitle: '', authors: v('#m_a').split(',').map(s => s.trim()).filter(Boolean),
             pages: Math.round(+v('#m_p') || 0), published: v('#m_y'), year: +v('#m_y') || null, publisher: v('#m_pub'), format: '',
-            language: v('#m_l').toLowerCase(), isbn13: p?.isbn13 || null, isbn10: p?.isbn10 || null, cover: '', covers: [], description: '',
+            language: v('#m_l').toLowerCase(), isbn13: p?.isbn13 || null, isbn10: p?.isbn10 || null, cover: photo, covers: photo ? [photo] : [], description: '',
             src: { manual: true }, sources: [], pagesAlt: null };
           if (ed.isbn13 && findByIsbn(ed.isbn13)) { toast('That ISBN is already in your library'); return; }
           await closeSheet();
@@ -287,6 +346,7 @@ actions({
   preview: d => { const e = st.eds.get(d.k); if (e) preview(e); },
   editions: (d, el, ev) => { ev.stopPropagation(); const e = st.eds.get(d.k); if (e) openEditions(e); },
   manual: d => manualSheet(d.isbn || (st.mode === 'isbn' ? st.isbn : '')),
+  importlink: () => importSheet(''),
   lang: d => { S.settings.lang = d.v; commit(); if (st.mode === 'text') runSearch(true); },
   langother: async () => {
     const { promptSheet } = await import('../ui.js');
