@@ -52,11 +52,13 @@ export function explainGB(e) {
     return { kind: 'invalid', html: `Google says the key isn't valid. Check it was copied completely (it starts with <code>AIza</code>).` };
   if (r.includes('SERVICE_DISABLED') || r === 'ACCESSNOTCONFIGURED' || /has not been used|is disabled/i.test(m))
     return { kind: 'disabled', html: `The <b>Books API</b> isn't enabled in the Google Cloud project that owns this key. Go to APIs &amp; Services → Library → Books API → Enable, then wait a few minutes.` };
+  if (/permission denied on the service/i.test(m) || r === 'ACCESS_DENIED' || r.includes('IAM_PERMISSION_DENIED'))
+    return { kind: 'bound', html: `${(S.settings.gbKey || '').trim().startsWith('AQ.') ? 'Your key starts with <code>AQ.</code>, which means it is' : 'This usually means the key is'} <b>bound to a service account</b>: Google then checks that account's permissions, and it isn't allowed to use Books. Create a <b>standard</b> key instead: Credentials → Create credentials → API key, and leave <b>“Authenticate API calls through a service account”</b> unticked. A standard key starts with <code>AIza</code>.` };
   if (r.includes('API_KEY_SERVICE_BLOCKED') || /are blocked/i.test(m))
     return { kind: 'apiblocked', html: `The key's <b>API restrictions</b> don't include the Books API. Edit the key and tick Books API (or choose "Don't restrict key").` };
   if (e.status === 429 || /RATE|QUOTA|LIMIT/.test(r) || /quota/i.test(m))
     return { kind: 'quota', html: `Google reports the daily quota as used up. Google sometimes says this even when usage is near zero; it usually clears on its own within a day.` };
-  return { kind: 'other', html: `Google answered: ${esc(m || e.message)}` };
+  return { kind: 'other', html: `Google answered: ${esc(m || e.message)}${r ? ` <span class="faint">(${esc(r)}, HTTP ${e.status})</span>` : ''}` };
 }
 
 function errNote(errors) {

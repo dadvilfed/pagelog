@@ -5,12 +5,16 @@ import { testGBKey, resetKeyState, gbState } from '../api.js';
 import { explainGB } from './add.js';
 import { actions } from '../actions.js';
 
-export const VERSION = '1.1.0';
+export const VERSION = '1.1.1';
 let keyTest = null;   // { ok, html } shown under the key field
 let persisted = null;
 if (navigator.storage?.persisted) navigator.storage.persisted().then(v => { persisted = v; });
 
 function keyTestHtml() {
+  const aq = (S.settings.gbKey || '').trim().startsWith('AQ.') && (!keyTest || keyTest === 'loading') ? `<div class="note warn mb8">${icon('alert')}<span>This key starts with <code>AQ.</code>, so it's bound to a service account, and Google Books usually refuses those. Create a <b>standard</b> key (starts with <code>AIza</code>): Credentials → Create credentials → API key, and leave <b>“Authenticate API calls through a service account”</b> unticked.</span></div>` : '';
+  return aq + keyTestBody();
+}
+function keyTestBody() {
   if (!keyTest) {
     const ke = gbState.keyError;
     if (ke && gbState.keyFor === (S.settings.gbKey || '').trim()) return `<div class="note warn mb8">${icon('alert')}<span><b>Your key was refused during the last search.</b> ${explainGB(ke).html}</span></div>`;
@@ -46,7 +50,7 @@ export function render() {
         <ol style="padding-left:18px;line-height:1.6;margin:8px 0 0">
           <li>Open <b>console.cloud.google.com</b> and sign in with any Google account.</li>
           <li>Create a project (any name), then go to <b>APIs &amp; Services → Library</b>, search <b>Books API</b> and press <b>Enable</b>.</li>
-          <li><b>APIs &amp; Services → Credentials → Create credentials → API key</b>. Copy it here.</li>
+          <li><b>APIs &amp; Services → Credentials → Create credentials → API key</b>. Leave <b>“Authenticate API calls through a service account”</b> <u>unticked</u>, so you get a standard key starting with <code>AIza</code>. Copy it here.</li>
           <li>Optional but smart: edit the key → <b>Website restrictions</b> → add <code>${esc(location.origin)}/*</code>, and under API restrictions pick <b>Books API</b>.</li>
           <li>Paste it above and tap <b>Test</b>.</li>
         </ol></details>

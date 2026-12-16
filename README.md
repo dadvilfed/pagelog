@@ -35,7 +35,7 @@ A private, mobile-first book tracker that installs on your Android home screen. 
 Google Books works without a key, but its free quota is shared by everyone and sometimes runs out (Open Library still answers when it does). A personal key avoids that:
 
 1. Go to console.cloud.google.com → create a project → **APIs & Services → Library** → enable **Books API**.
-2. **Credentials → Create credentials → API key**.
+2. **Credentials → Create credentials → API key**. Leave **"Authenticate API calls through a service account"** unticked, so it's a standard key starting with `AIza`. Keys bound to a service account (they start with `AQ.`) are refused by Google Books with "Permission denied on the service".
 3. Optional: under **Website restrictions** add `https://dadvilfed.github.io/*` (a path such as `https://dadvilfed.github.io/pagelog/*` also works), and under **API restrictions** pick **Books API**.
 4. Paste it into **Settings → Book data** and tap **Test**. The app shows Google's exact reason if the key is refused (website restriction, Books API not enabled, invalid key, quota). The key is stored only on your phone, not in this repo.
 
