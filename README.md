@@ -36,8 +36,10 @@ Google Books works without a key, but its free quota is shared by everyone and s
 
 1. Go to console.cloud.google.com → create a project → **APIs & Services → Library** → enable **Books API**.
 2. **Credentials → Create credentials → API key**.
-3. Restrict the key to the Books API and to `https://dadvilfed.github.io/*`.
-4. Paste it into **Settings → Book data**. It is stored only on your phone, not in this repo.
+3. Optional: under **Website restrictions** add `https://dadvilfed.github.io/*` (a path such as `https://dadvilfed.github.io/pagelog/*` also works), and under **API restrictions** pick **Books API**.
+4. Paste it into **Settings → Book data** and tap **Test**. The app shows Google's exact reason if the key is refused (website restriction, Books API not enabled, invalid key, quota). The key is stored only on your phone, not in this repo.
+
+If your key is refused, the app falls back to Google's shared keyless quota and tells you why.
 
 ## Your data
 

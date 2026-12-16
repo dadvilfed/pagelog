@@ -1,6 +1,6 @@
 /* Pagelog service worker: offline app shell. Network-first for the app's own files so updates
    arrive as soon as you're online; cached copy when offline. Book APIs and covers are never cached here. */
-const CACHE = 'pagelog-v1';
+const CACHE = 'pagelog-v2';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/actions.js', './js/api.js', './js/charts.js', './js/icons.js', './js/isbn.js', './js/scanner.js', './js/stats.js', './js/store.js', './js/ui.js',
@@ -23,7 +23,8 @@ self.addEventListener('fetch', e => {
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
     try {
-      const res = await fetch(e.request);
+      // revalidate with the server every time, so a new version shows up on the next launch
+      const res = e.request.mode === 'navigate' ? await fetch(e.request.url, { cache: 'no-cache', credentials: 'same-origin' }) : await fetch(e.request, { cache: 'no-cache' });
       if (res.ok) cache.put(e.request, res.clone());
       return res;
     } catch {

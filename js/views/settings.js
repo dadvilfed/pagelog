@@ -1,11 +1,25 @@
 /* Settings: goal, search language, Google Books key, categories, backup/restore, install. */
 import { S, commit, replaceState, resetAll, allBooks, isRead, doneReads, lastFinishedKey, listsOf, allCategories, addCategory, renameCategory, deleteCategory, PRESET_CATS } from '../store.js';
 import { esc, icon, toast, confirmSheet, promptSheet, openSheet, closeSheet, fmtNum, langName } from '../ui.js';
+import { testGBKey, resetKeyState, gbState } from '../api.js';
+import { explainGB } from './add.js';
 import { actions } from '../actions.js';
 
-export const VERSION = '1.0.0';
+export const VERSION = '1.1.0';
+let keyTest = null;   // { ok, html } shown under the key field
 let persisted = null;
 if (navigator.storage?.persisted) navigator.storage.persisted().then(v => { persisted = v; });
+
+function keyTestHtml() {
+  if (!keyTest) {
+    const ke = gbState.keyError;
+    if (ke && gbState.keyFor === (S.settings.gbKey || '').trim()) return `<div class="note warn mb8">${icon('alert')}<span><b>Your key was refused during the last search.</b> ${explainGB(ke).html}</span></div>`;
+    return '';
+  }
+  if (keyTest === 'loading') return `<div class="loadrow" style="padding:8px">${'<div class="spinner"></div>'}Asking Google…</div>`;
+  return keyTest.ok ? `<div class="note" style="border-color:rgba(114,199,156,.45)">${icon('check')}<span><b>The key works.</b> Google Books answered${keyTest.title ? ` (test lookup: <i>${esc(keyTest.title)}</i>)` : ''}. Searches now use your own quota.</span></div>`
+    : `<div class="note warn">${icon('alert')}<span><b>Google refused the key.</b> ${keyTest.html}</span></div>`;
+}
 
 export function render() {
   const s = S.settings;
@@ -24,13 +38,17 @@ export function render() {
     <div class="section-label">Book data</div>
     <div class="card">
       <div class="small muted">Pagelog looks books up in <b>Google Books</b> and <b>Open Library</b> at the same time and merges them by ISBN. Both work without an account. Google's keyless quota is shared by everyone, though, so it sometimes runs out — a free personal key avoids that.</div>
-      <div class="field mt12"><label>Google Books API key (optional)</label><input class="input" type="text" autocomplete="off" spellcheck="false" value="${esc(s.gbKey)}" placeholder="AIza…" data-change="setkey"></div>
+      <div class="field mt12" style="margin-bottom:8px"><label>Google Books API key (optional)</label>
+        <div class="row"><input class="input grow" id="gbkey" type="text" autocomplete="off" spellcheck="false" value="${esc(s.gbKey)}" placeholder="AIza…" data-change="setkey">
+        <button class="btn" data-a="testkey" ${s.gbKey ? '' : 'disabled'} id="tkbtn">${icon('check')}Test</button></div></div>
+      <div id="keytest">${keyTestHtml()}</div>
       <details class="small muted"><summary style="cursor:pointer;color:var(--accent2);font-weight:650">How to get a free key (2 minutes)</summary>
         <ol style="padding-left:18px;line-height:1.6;margin:8px 0 0">
           <li>Open <b>console.cloud.google.com</b> and sign in with any Google account.</li>
           <li>Create a project (any name), then go to <b>APIs &amp; Services → Library</b>, search <b>Books API</b> and press <b>Enable</b>.</li>
           <li><b>APIs &amp; Services → Credentials → Create credentials → API key</b>. Copy it here.</li>
-          <li>Optional but smart: edit the key, restrict it to the <b>Books API</b> and to your site (<code>https://YOURNAME.github.io/*</code>).</li>
+          <li>Optional but smart: edit the key → <b>Website restrictions</b> → add <code>${esc(location.origin)}/*</code>, and under API restrictions pick <b>Books API</b>.</li>
+          <li>Paste it above and tap <b>Test</b>.</li>
         </ol></details>
     </div>
 
@@ -89,7 +107,17 @@ const csvCell = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${
 actions({
   setgoal: (d, el) => { S.settings.goal = Math.max(0, Math.round(+el.value || 0)); commit(); toast(S.settings.goal ? `Goal: ${S.settings.goal} books a year` : 'Goal removed'); },
   setlang: (d, el) => { S.settings.lang = el.value; commit(); },
-  setkey: (d, el) => { S.settings.gbKey = el.value.trim(); commit(); toast(S.settings.gbKey ? 'API key saved' : 'API key removed'); },
+  setkey: (d, el) => { S.settings.gbKey = el.value.trim(); keyTest = null; resetKeyState(); commit(); toast(S.settings.gbKey ? 'API key saved' : 'API key removed'); },
+  testkey: async () => {
+    const inp = document.getElementById('gbkey');
+    const key = (inp?.value || S.settings.gbKey || '').trim();
+    if (!key) return;
+    if (key !== S.settings.gbKey) { S.settings.gbKey = key; resetKeyState(); }
+    keyTest = 'loading'; document.getElementById('keytest').innerHTML = keyTestHtml();
+    const r = await testGBKey(key);
+    keyTest = r.ok ? { ok: true, title: r.title } : { ok: false, html: explainGB(r.error).html };
+    commit();
+  },
   export: () => { download(`pagelog-backup-${stamp()}.json`, JSON.stringify({ pagelog: 1, exported: new Date().toISOString(), data: S }, null, 1), 'application/json'); toast('Backup downloaded'); },
   import: () => document.getElementById('impf').click(),
   csv: () => {

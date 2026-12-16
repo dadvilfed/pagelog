@@ -1,6 +1,6 @@
 /* Add a book: search (title / author / ISBN), scan, exact-edition preview. */
 import { S, commit, addBook, findByIsbn, startReading, createList, today } from '../store.js';
-import { lookupIsbn, searchText, enrich, langName } from '../api.js';
+import { lookupIsbn, searchText, enrich, langName, gbState } from '../api.js';
 import { looksLikeIsbn, parseIsbn, fmtIsbn, to10 } from '../isbn.js';
 import { esc, icon, cover, openSheet, setSheet, closeSheet, toast, fmtNum, seg, emptyState, fixDesc } from '../ui.js';
 import { actions, nav } from '../actions.js';
@@ -39,11 +39,38 @@ export const getEd = k => st.eds.get(k);
 export const rememberEd = e => st.eds.set(e.key, e);
 
 const srcTags = e => (e.sources || []).map(s => `<span class="tg">${s === 'gb' ? 'Google Books' : 'Open Library'}</span>`).join('');
+/** Turn a Google Books refusal into a plain explanation (HTML). */
+export function explainGB(e) {
+  const r = String(e.reason || '').toUpperCase(), m = e.gmsg || '';
+  const site = `<code>${esc(location.origin)}/*</code>`;
+  if (e.status === 0) return { kind: 'network', html: `Google Books couldn't be reached (${esc(e.message)}).` };
+  if (r.includes('REFERRER') || /referer/i.test(m)) {
+    const seen = (m.match(/referer (\S+)/i) || [])[1];
+    return { kind: 'referrer', html: `Google refused the key because of its <b>website restriction</b>${seen && seen !== '<empty>' ? ` (it saw <code>${esc(seen)}</code>)` : ''}. In Google Cloud → APIs &amp; Services → Credentials → your key → Website restrictions, add ${site}. Changes can take a few minutes to apply.` };
+  }
+  if (r.includes('API_KEY_INVALID') || r === 'KEYINVALID' || (e.status === 400 && /key/i.test(m)))
+    return { kind: 'invalid', html: `Google says the key isn't valid. Check it was copied completely (it starts with <code>AIza</code>).` };
+  if (r.includes('SERVICE_DISABLED') || r === 'ACCESSNOTCONFIGURED' || /has not been used|is disabled/i.test(m))
+    return { kind: 'disabled', html: `The <b>Books API</b> isn't enabled in the Google Cloud project that owns this key. Go to APIs &amp; Services → Library → Books API → Enable, then wait a few minutes.` };
+  if (r.includes('API_KEY_SERVICE_BLOCKED') || /are blocked/i.test(m))
+    return { kind: 'apiblocked', html: `The key's <b>API restrictions</b> don't include the Books API. Edit the key and tick Books API (or choose "Don't restrict key").` };
+  if (e.status === 429 || /RATE|QUOTA|LIMIT/.test(r) || /quota/i.test(m))
+    return { kind: 'quota', html: `Google reports the daily quota as used up. Google sometimes says this even when usage is near zero; it usually clears on its own within a day.` };
+  return { kind: 'other', html: `Google answered: ${esc(m || e.message)}` };
+}
+
 function errNote(errors) {
   const out = [];
-  if (errors?.gb) out.push(errors.gb.status === 429 || errors.gb.status === 403
-    ? `Google Books' shared free quota is used up right now, so these results come from Open Library only. Adding your own free API key in Settings fixes this.`
-    : `Google Books couldn't be reached (${esc(errors.gb.message)}).`);
+  const hasKey = !!(S.settings.gbKey || '').trim();
+  const ke = hasKey && gbState.keyError;
+  if (errors?.gb) {
+    if (ke) out.push(`<b>Your Google Books key was refused.</b> ${explainGB(ke).html} Google's shared keyless quota didn't answer either, so these results come from Open Library only.`);
+    else if (errors.gb.status === 0) out.push(explainGB(errors.gb).html + ' Results come from Open Library only.');
+    else if (hasKey) out.push(`<b>Google Books didn't answer.</b> ${explainGB(errors.gb).html} Results come from Open Library only.`);
+    else out.push(`Google Books' shared free quota is used up right now, so these results come from Open Library only. Adding your own free API key in Settings fixes this.`);
+  } else if (ke) {
+    out.push(`<b>Your Google Books key isn't working</b>, so these results came through Google's shared quota, which can run out. ${explainGB(ke).html} Use <b>Settings → Test key</b> to check the fix.`);
+  }
   if (errors?.ol) out.push(`Open Library couldn't be reached (${esc(errors.ol.message)}).`);
   return out.map(t => `<div class="note warn mt8">${icon('alert')}<span>${t}</span></div>`).join('');
 }
@@ -95,7 +122,7 @@ function resultsHtml() {
   const r = st.res;
   if (!r || (!r.items.length && r.pending)) return `<div class="section-label">Searching</div><div class="skel"></div><div class="skel"></div><div class="skel"></div>`;
   if (!r.items.length) return `<div class="mt16">${emptyState('search', 'Nothing found', 'Try fewer words, the original title, or the author\'s surname.', `<button class="btn" data-a="manual">${icon('plus')}Add manually</button>`)}</div>` + errNote(r.errors);
-  return `<div class="section-label">${fmtNum(r.items.length)} editions${r.pending ? ' · loading more…' : ''}</div>` +
+  return `<div class="section-label">${fmtNum(r.items.length)} ${r.items.length === 1 ? 'edition' : 'editions'}${r.pending ? ' · loading more…' : ''}</div>` +
     r.items.map(e => edCard(e)).join('') +
     `<div class="note mt12">${icon('info')}<span>Can't spot your exact edition? Open <b>editions ›</b> on the right work, or <button class="tg acc" data-a="manual">add it manually</button>.</span></div>` + errNote(r.errors);
 }

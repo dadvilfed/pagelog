@@ -53,23 +53,29 @@ function gbCover(u) {
 
 /* ---------- fetch layer ---------- */
 const cache = new Map();
-export class ApiError extends Error { constructor(msg, status, src) { super(msg); this.status = status; this.src = src; } }
+export class ApiError extends Error {
+  constructor(msg, status, src, info = {}) { super(msg); this.status = status; this.src = src; this.reason = info.reason || ''; this.gmsg = info.gmsg || ''; }
+}
 
-async function fetchJSON(url, src, timeout = 15000) {
-  if (cache.has(url)) return cache.get(url);
+async function fetchJSON(url, src, { timeout = 15000, init = {}, noCache = false } = {}) {
+  if (!noCache && cache.has(url)) return cache.get(url);
   const p = (async () => {
     const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), timeout);
     try {
-      const r = await fetch(url, { signal: ctl.signal });
-      if (!r.ok) throw new ApiError(`${src} HTTP ${r.status}`, r.status, src);
+      const r = await fetch(url, { ...init, signal: ctl.signal });
+      if (!r.ok) {
+        // Google explains refusals in the body: keep its reason so the app can say what actually went wrong
+        const info = {};
+        try { const j = await r.json(); const er = j.error || {}; info.gmsg = er.message || ''; info.reason = (er.details || []).find(d => d.reason)?.reason || er.errors?.[0]?.reason || er.status || ''; } catch {}
+        throw new ApiError(`${src} HTTP ${r.status}`, r.status, src, info);
+      }
       return await r.json();
     } catch (e) {
       if (e instanceof ApiError) throw e;
       throw new ApiError(e.name === 'AbortError' ? `${src} timed out` : `${src} unreachable`, 0, src);
     } finally { clearTimeout(t); }
   })();
-  cache.set(url, p);
-  p.catch(() => cache.delete(url));
+  if (!noCache) { cache.set(url, p); p.catch(() => cache.delete(url)); }
   return p;
 }
 
@@ -93,11 +99,40 @@ async function ol(path, params) {
     throw e;
   }
 }
-async function gb(params, path = '') {
+/* Google Books. Browsers send only the site's origin as Referer on cross-site requests by default;
+   asking for the full page URL lets API keys restricted to a path (…github.io/pagelog/*) work too. */
+const GB_INIT = { referrerPolicy: 'no-referrer-when-downgrade' };
+export const gbState = { keyError: null, keyFor: '', at: 0 };
+export function resetKeyState() { gbState.keyError = null; gbState.keyFor = ''; gbState.at = 0; }
+function gbUrl(params, path, key) {
   const u = new URL(GB + path);
   if (params) for (const [k, v] of Object.entries(params)) if (v !== undefined && v !== null && v !== '') u.searchParams.set(k, v);
-  if (S.settings.gbKey) u.searchParams.set('key', S.settings.gbKey.trim());
-  return fetchJSON(u.toString(), 'Google Books');
+  if (key) u.searchParams.set('key', key);
+  return u.toString();
+}
+async function gb(params, path = '') {
+  const key = (S.settings.gbKey || '').trim();
+  const recentlyRefused = gbState.keyError && gbState.keyFor === key && Date.now() - gbState.at < 5 * 60e3;
+  if (key && !recentlyRefused) {
+    try {
+      const r = await fetchJSON(gbUrl(params, path, key), 'Google Books', { init: GB_INIT });
+      if (gbState.keyFor === key) resetKeyState();
+      return r;
+    } catch (e) {
+      if (e.status === 0 || e.status === 404) throw e;
+      Object.assign(gbState, { keyError: e, keyFor: key, at: Date.now() });   // key refused → try Google's shared keyless quota
+    }
+  }
+  return fetchJSON(gbUrl(params, path, ''), 'Google Books', { init: GB_INIT });
+}
+
+/** Settings → "Test key": one uncached request with the key only. */
+export async function testGBKey(key) {
+  try {
+    const r = await fetchJSON(gbUrl({ q: 'isbn:9780441013593', maxResults: 1 }, '', key.trim()), 'Google Books', { init: GB_INIT, noCache: true });
+    resetKeyState();
+    return { ok: true, title: r.items?.[0]?.volumeInfo?.title || null };
+  } catch (e) { return { ok: false, error: e }; }
 }
 
 /* ---------- normalisers ---------- */
