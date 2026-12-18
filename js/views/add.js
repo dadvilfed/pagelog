@@ -1,6 +1,6 @@
 /* Add a book: search (title / author / ISBN), scan, exact-edition preview. */
 import { S, commit, addBook, findByIsbn, startReading, createList, today } from '../store.js';
-import { lookupIsbn, searchText, enrich, langName, gbState, lookupUrl, importPage, fromRO, roUsable } from '../api.js';
+import { lookupIsbn, searchText, enrich, langName, gbState, lookupUrl, importPage, fromRO, roUsable, olderThan, LATEST_WORKER } from '../api.js';
 import { pickCoverPhoto } from '../images.js';
 import { looksLikeIsbn, parseIsbn, fmtIsbn, to10 } from '../isbn.js';
 import { esc, icon, cover, openSheet, setSheet, closeSheet, toast, fmtNum, seg, emptyState, fixDesc } from '../ui.js';
@@ -108,7 +108,11 @@ export function importSheet(prefill = '') {
         draw('loading', u);
         try {
           const r = await importPage(u);
-          if (!r.found || !roUsable(r.record)) { draw(`Couldn’t read a book from that page${r.error ? ` (${esc(r.error)})` : ''}. Try the shop’s product page itself, or add it manually.`, u); return; }
+          if (!r.found || !roUsable(r.record)) {
+            const old = olderThan(r.version, LATEST_WORKER)
+              ? ` Your lookup service is an older version (${esc(r.version || '1.0')}); <a href="#/settings#lookup" data-x="settings"><b>update it</b></a> and try again.` : '';
+            draw(`Couldn’t read a book from that page${r.error ? ` (${esc(r.error)})` : ''}.${old || ' Try the shop’s product page itself, or add it manually.'}`, u); return;
+          }
           const ed = fromRO(r);
           if (ed.isbn13 && findByIsbn(ed.isbn13)) { draw('That edition is already in your library.', u); return; }
           rememberEd(ed);

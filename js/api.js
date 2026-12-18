@@ -267,8 +267,10 @@ export async function lookupIsbn(isbn13, onUpdate = () => {}) {
 
 /* ---------- your bookshop lookup service (Cloudflare Worker) ---------- */
 export const isRomanianIsbn = i => /^978(973|606|9975)/.test(i);
-export const LATEST_WORKER = '1.2.0';
-const SEARCHY = /search results|rezultat(e|ele)?\s+(pentru|cautare|căutare)|c[ăa]utare|results for|no results/i;
+export const LATEST_WORKER = '1.2.1';
+/* Headings of a shop's or search engine's results page ("Căutare: 978…", "Search results…", "0 rezultate", "… - Căutați").
+   Matched as a heading, not as a word anywhere: "În căutarea soarelui" or "În căutarea timpului pierdut" are real books. */
+const SEARCHY = /^\s*(search results|search\s*([:|–-]|$)|results for|no results|nu am g[ăa]sit|c[ăa]utare\s*([:|–-]|$|avansat|dup[ăa]|pentru)|rezultat(e|ele)?\s*([:|–-]|$|pentru|c[ăa]ut)|\d+\s+rezultat)|rezultat(e|ele)?\s+(pentru|c[ăa]ut)|results for|[|–-]\s*(c[ăa]uta[țţt]i|search)\s*$/i;
 /** Guard against a shop's search page being read as a book (older lookup service versions did this). */
 export function roUsable(rec, isbn = '') {
   if (!rec || !rec.title) return false;
@@ -283,7 +285,7 @@ export function roLookup(isbn13) {
 }
 export function importPage(url) {
   const base = lookupUrl(); if (!base) return Promise.reject(new ApiError('No lookup service set up', -1, 'Bookshop lookup'));
-  return fetchJSON(`${base}/page?url=${encodeURIComponent(url)}`, 'Bookshop lookup', { timeout: 16000 });
+  return fetchJSON(`${base}/page?url=${encodeURIComponent(url)}`, 'Bookshop lookup', { timeout: 16000, noCache: true });
 }
 export function testLookup(base) {
   return fetchJSON(`${base.trim().replace(/\/+$/, '')}/isbn/9786064029348`, 'Bookshop lookup', { timeout: 16000, noCache: true });

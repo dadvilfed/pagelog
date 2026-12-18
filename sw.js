@@ -1,6 +1,6 @@
 /* Pagelog service worker: offline app shell. Network-first for the app's own files so updates
    arrive as soon as you're online; cached copy when offline. Book APIs and covers are never cached here. */
-const CACHE = 'pagelog-v3';
+const CACHE = 'pagelog-v4';
 const SHELL = [
   './', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/actions.js', './js/api.js', './js/charts.js', './js/icons.js', './js/images.js', './js/isbn.js', './js/scanner.js', './js/stats.js', './js/store.js', './js/ui.js',

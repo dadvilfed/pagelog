@@ -8,7 +8,7 @@ let lookTest = null;
 import { explainGB } from './add.js';
 import { actions } from '../actions.js';
 
-export const VERSION = '1.2.0';
+export const VERSION = '1.2.1';
 let keyTest = null;   // { ok, html } shown under the key field
 let persisted = null;
 if (navigator.storage?.persisted) navigator.storage.persisted().then(v => { persisted = v; });

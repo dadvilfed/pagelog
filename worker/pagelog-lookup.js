@@ -15,7 +15,7 @@
 
 // Sites allowed to call this worker from a browser. Add your own if you host Pagelog elsewhere.
 const ALLOWED_ORIGINS = ['https://dadvilfed.github.io', 'http://localhost:8765', 'http://localhost:8766'];
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const UA = 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
 const MAX_HTML = 600_000;      // bytes of each page we read
 const PAGE_TIMEOUT = 7000;     // ms per fetched page
@@ -107,7 +107,7 @@ async function lookupIsbn(isbn, debug) {
     const searchUrl = s.search(isbn);
     const p = await getPage(searchUrl);
     if (!p.ok) return note({ via: s.name + ' search', url: searchUrl, status: p.status || p.error });
-    const redirected = p.url && p.url !== searchUrl && !/search|cautare|catalogsearch|rezultat/i.test(p.url);
+    const redirected = p.url && p.url !== searchUrl && !isSearchUrl(p.url);   // a product slug like /carte/in-cautarea-soarelui is fine
     const base = new URL(p.url || searchUrl);
     const links = resultLinks(p.html, base, isbn, s.product);
     note({ via: s.name + ' search', url: searchUrl, final: p.url, status: p.status, redirected, title: pageTitle(p.html),
@@ -157,10 +157,14 @@ async function lookupIsbn(isbn, debug) {
 /* Links on a shop's search page that may be the product: ones containing the ISBN, ones matching the
    shop's product URL pattern, and — as a fallback — internal links shaped like product pages. */
 const NOT_PRODUCT = /(search|cautare|catalogsearch|rezultat|\/cont|account|login|logare|register|wishlist|favorite|\/cos|cart|checkout|categor|\/autor|\/author|\/edituri|\/editura\/|publisher|colecti|\/tag|blog|contact|despre|about|livrare|retur|termeni|politic|cookie|gdpr|faq|ajutor|help|newsletter|card-cadou|gift|\.(jpe?g|png|webp|gif|svg|css|js|pdf)(\?|$))/i;
+/* A search page's address: a search query parameter or a /search, /cautare… path segment (not a word inside a book's slug). */
+function isSearchUrl(u) {
+  try { const x = new URL(u); return /[?&](q|t|s|query|searchterm|search|term|keyword|iv\.q)=/i.test(x.search) || /\/(search|cautare|catalogsearch|rezultate?)(?![a-z])/i.test(x.pathname); } catch { return true; }
+}
 function resultLinks(html, base, isbn, pattern) {
   const hrefs = [...html.matchAll(/href\s*=\s*["']([^"'#]+)["']/gi)].map(m => decodeEntities(m[1]));
   const abs = h => absolute(h, base);
-  const isSearch = u => { try { const x = new URL(u); return /[?&](q|t|s|query|searchterm|search|term|keyword)=/i.test(x.search) || /\/(search|cautare|catalogsearch)\b/i.test(x.pathname); } catch { return true; } };
+  const isSearch = isSearchUrl;
   const isbnL = [...new Set(hrefs.filter(h => h.includes(isbn)).map(abs))].filter(u => !isSearch(u));
   const patL = pattern ? [...new Set([...html.matchAll(pattern)].map(m => abs(decodeEntities(m[1]))))] : [];
   const count = new Map();
@@ -240,7 +244,9 @@ export function isbnConfirmed(html, isbn) {
   }
   return false;
 }
-const SEARCHY = /search results|rezultat(e|ele)?\s+(pentru|cautare|căutare)|c[ăa]utare|results for|nu am g[ăa]sit|no results/i;
+/* Headings of a shop's or search engine's results page ("Căutare: 978…", "Search results…", "0 rezultate", "… - Căutați").
+   Matched as a heading, not as a word anywhere: "În căutarea soarelui" or "În căutarea timpului pierdut" are real books. */
+const SEARCHY = /^\s*(search results|search\s*([:|–-]|$)|results for|no results|nu am g[ăa]sit|c[ăa]utare\s*([:|–-]|$|avansat|dup[ăa]|pentru)|rezultat(e|ele)?\s*([:|–-]|$|pentru|c[ăa]ut)|\d+\s+rezultat)|rezultat(e|ele)?\s+(pentru|c[ăa]ut)|results for|[|–-]\s*(c[ăa]uta[țţt]i|search)\s*$/i;
 /** A record we'd show to the user: a real title (not a search heading), plus at least one real detail. */
 export function usable(rec, isbn) {
   if (!rec || !rec.title) return false;
@@ -297,7 +303,9 @@ export function extract(html, url) {
   rec.language ||= langCode(f.language || '');
   rec.subtitle ||= f.subtitle || '';
   rec.originalTitle ||= f.originalTitle || '';
-  if (!rec.isbn) { const i = (text.match(/ISBN[^\d\n]{0,12}(97[89][\d\s\-‐–]{9,16}\d)/i) || [])[1]; rec.isbn = i ? toIsbn13(i) || '' : ''; }
+  if (!rec.isbn) {   // "ISBN: 978…", "EAN 978…", Libris' "Cod: ART978-…" (publisher prefix before the ISBN)
+    for (const m of text.matchAll(/\b(?:ISBN|EAN|GTIN|cod(?:ul)?(?:\s+(?:de\s+)?bare|\s+produs)?)[^\d\n]{0,12}(97[89][\d\s\-‐–]{9,16}\d)/gi)) { const i = toIsbn13(m[1]); if (i) { rec.isbn = i; break; } }
+  }
   // authors only in the page title? ("Title - Author, Author | Shop", "Title - Carte scrisa de Author")
   if (!rec.authors.length) {
     const t = clean(meta['og:title'] || (html.match(/<title>([\s\S]*?)<\/title>/i) || [])[1] || '');
