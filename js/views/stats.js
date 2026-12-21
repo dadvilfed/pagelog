@@ -1,5 +1,5 @@
 /* Stats page. */
-import { S, today } from '../store.js';
+import { S, today, universeProgress } from '../store.js';
 import { computeStats, availableYears, pagesByDay, streaks } from '../stats.js';
 import { bars, donut, hbars, heatmap } from '../charts.js';
 import { esc, icon, cover, fmtNum, fmtDays, fmtRating, plural, emptyState, MONTHS, CAT_COLORS, catColor, langName } from '../ui.js';
@@ -107,6 +107,11 @@ export function render() {
   const serCard = s.series.length ? `<div class="chart"><h3>Series<span class="muted">${s.seriesDone.length} finished</span></h3>
     ${[...s.seriesActive, ...s.series.filter(x => !s.seriesActive.includes(x) && !x.p.complete), ...s.seriesDone].slice(0, 8).map(({ s: se, p }) => `<a href="#/series/${se.id}" class="hbar" style="margin-top:12px"><span class="l" style="width:120px">${esc(se.name)}</span><div class="bar ${p.complete ? 'done' : ''}"><i style="width:${p.pctBooks}%"></i></div><span class="v" style="width:44px">${p.finished}/${p.total}</span></a>`).join('')}</div>` : '';
 
+  // universes
+  const us = Object.values(S.universes).map(u => ({ u, p: universeProgress(u.id) })).filter(x => x.p.total);
+  const uniCard = us.length ? `<div class="chart"><h3>Universes<span class="muted">${us.filter(x => x.p.complete).length} finished</span></h3>
+    ${us.sort((a, c) => (a.p.complete - c.p.complete) || c.p.pctBooks - a.p.pctBooks).slice(0, 8).map(({ u, p }) => `<a href="#/universe/${u.id}" class="hbar" style="margin-top:12px"><span class="l" style="width:120px">${esc(u.name)}</span><div class="bar ${p.complete ? 'done' : 'uni'}"><i style="width:${p.pctBooks}%"></i></div><span class="v" style="width:44px">${p.finished}/${p.total}</span></a>`).join('')}</div>` : '';
+
   // activity
   const stks = streaks();
   const endD = st.year && st.year !== thisYear ? `${st.year}-12-31` : today();
@@ -118,7 +123,7 @@ export function render() {
   const body = `${pills}<div class="mt16">${kpis}</div>
     <div class="section-label">Over time</div>${goalCard}${monthChart}${yearChart}${actCard}
     <div class="section-label">What you read</div>${catCard}${authCard}${langCard}${lenCard}${decCard}
-    <div class="section-label">How you read</div>${timeCard}${ratingCard}${serCard}`;
+    <div class="section-label">How you read</div>${timeCard}${ratingCard}${serCard}${uniCard}`;
   return { top, body };
 }
 

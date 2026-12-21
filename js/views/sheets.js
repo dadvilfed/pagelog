@@ -2,7 +2,7 @@
 import {
   S, commit, today, openRead, isRead, setPage, finishBook, startReading, moveToTbr, updateRead, deleteRead, addPastRead,
   setRating, createSeries, setBookSeries, createList, toggleInList, listsOf, toggleCat, addCategory, allCategories,
-  updateDetails, seriesBooks
+  updateDetails, seriesBooks, createUniverse, setUniverse, universeOfSeries
 } from '../store.js';
 import { esc, icon, openSheet, setSheet, closeSheet, confirmSheet, toast, stars, bindStars, fmtNum, fmtRating, langName, cover } from '../ui.js';
 import { coverAt } from '../api.js';
@@ -200,6 +200,40 @@ export function seriesSheet(b) {
   draw();
 }
 
+/* ---------- universe: for a series ('s', with all its books) or a standalone book ('b') ---------- */
+export function universeSheet({ k, id }) {
+  const all = Object.values(S.universes).sort((a, c) => a.name.localeCompare(c.name));
+  const cur = k === 's' ? universeOfSeries(id) : all.find(u => u.items.some(i => i.k === 'b' && i.id === id));
+  let sel = cur?.id || (all.length ? '' : '__new');
+  const what = k === 's' ? `Series “${esc(S.series[id].name)}” — all its books go with it.` : `“${esc(S.books[id].title)}” as a standalone book.`;
+  const draw = () => setSheet(`<h2>Universe</h2><div class="sheet-sub">${what}</div>
+    <div class="field mt16"><label>Universe</label><select class="input" id="us">
+      <option value="" ${!sel ? 'selected' : ''}>— Not in a universe —</option>
+      ${all.map(u => `<option value="${u.id}" ${sel === u.id ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}
+      <option value="__new" ${sel === '__new' ? 'selected' : ''}>+ New universe…</option></select></div>
+    ${sel === '__new' ? `<div class="field"><label>Universe name</label><input class="input" id="un" placeholder="e.g. Asimov’s Foundation universe"></div>` : ''}
+    <div class="tiny faint">It goes at the end of the universe’s reading order — change the order on the universe page.</div>
+    <div class="sheetfoot"><button class="btn" data-x="cancel">Cancel</button><button class="btn primary" data-x="save">Save</button></div>`);
+  openSheet('', { mount: el => {
+    el.onchange = e => { if (e.target.id === 'us') { sel = e.target.value; draw(); if (sel === '__new') setTimeout(() => el.querySelector('#un')?.focus(), 50); } };
+    el.onclick = async e => {
+      const x = e.target.closest('[data-x]')?.dataset.x;
+      if (x === 'cancel') closeSheet();
+      if (x === 'save') {
+        let uId = sel;
+        if (sel === '__new') {
+          const name = el.querySelector('#un').value.trim();
+          if (!name) { el.querySelector('#un').focus(); return; }
+          uId = createUniverse(name).id;
+        }
+        setUniverse(k, id, uId || null);
+        commit(); await closeSheet();
+      }
+    };
+  } });
+  draw();
+}
+
 /* ---------- lists ---------- */
 export function listsSheet(b) {
   const draw = () => {
@@ -299,10 +333,10 @@ export function editSheet(b) {
 }
 
 /* ---------- picker: add library books to a list / series / category ---------- */
-export function pickerSheet({ title, isOn, onToggle, sub = '' }) {
+export function pickerSheet({ title, isOn, onToggle, sub = '', filter = () => true }) {
   let q = '';
   const draw = () => {
-    const books = Object.values(S.books)
+    const books = Object.values(S.books).filter(filter)
       .filter(b => !q || (b.title + ' ' + b.authors.join(' ')).toLowerCase().includes(q))
       .sort((a, c) => a.title.localeCompare(c.title));
     const listEl = document.getElementById('pk');

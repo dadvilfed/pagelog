@@ -1,5 +1,5 @@
 /* Settings: goal, search language, Google Books key, categories, backup/restore, install. */
-import { S, commit, replaceState, resetAll, allBooks, isRead, doneReads, lastFinishedKey, listsOf, allCategories, addCategory, renameCategory, deleteCategory, PRESET_CATS } from '../store.js';
+import { S, commit, replaceState, resetAll, allBooks, isRead, doneReads, lastFinishedKey, listsOf, allCategories, universeOfBook, addCategory, renameCategory, deleteCategory, PRESET_CATS } from '../store.js';
 import { esc, icon, toast, confirmSheet, promptSheet, openSheet, closeSheet, fmtNum, langName } from '../ui.js';
 import { testGBKey, resetKeyState, gbState, testLookup, roUsable, olderThan, LATEST_WORKER } from '../api.js';
 import { exportCovers, importCovers } from '../images.js';
@@ -8,7 +8,7 @@ let lookTest = null;
 import { explainGB } from './add.js';
 import { actions } from '../actions.js';
 
-export const VERSION = '1.2.1';
+export const VERSION = '1.3.0';
 let keyTest = null;   // { ok, html } shown under the key field
 let persisted = null;
 if (navigator.storage?.persisted) navigator.storage.persisted().then(v => { persisted = v; });
@@ -171,9 +171,9 @@ actions({
   export: async () => { const covers = await exportCovers(); download(`pagelog-backup-${stamp()}.json`, JSON.stringify({ pagelog: 1, exported: new Date().toISOString(), data: S, covers }), 'application/json'); toast('Backup downloaded'); },
   import: () => document.getElementById('impf').click(),
   csv: () => {
-    const head = ['Title', 'Subtitle', 'Authors', 'Translator', 'ISBN-13', 'Publisher', 'Published', 'Pages', 'Format', 'Language', 'Status', 'Current page', 'Rating', 'Times read', 'Read before Pagelog', 'Last finished', 'Categories', 'Series', 'Series #', 'Lists', 'Added'];
+    const head = ['Title', 'Subtitle', 'Authors', 'Translator', 'ISBN-13', 'Publisher', 'Published', 'Pages', 'Format', 'Language', 'Status', 'Current page', 'Rating', 'Times read', 'Read before Pagelog', 'Last finished', 'Categories', 'Series', 'Series #', 'Universe', 'Lists', 'Added'];
     const rows = allBooks().map(b => [b.title, b.subtitle, b.authors.join('; '), b.translator || '', b.isbn13, b.publisher, b.published, b.pages, b.format, b.language, b.status, b.page, b.rating || '',
-      doneReads(b).length, b.reads.some(r => r.pre) ? 'yes' : '', lastFinishedKey(b).replace(/^0000.*/, ''), b.cats.join('; '), b.series ? S.series[b.series.id]?.name : '', b.series?.n ?? '',
+      doneReads(b).length, b.reads.some(r => r.pre) ? 'yes' : '', lastFinishedKey(b).replace(/^0000.*/, ''), b.cats.join('; '), b.series ? S.series[b.series.id]?.name : '', b.series?.n ?? '', universeOfBook(b)?.name || '',
       listsOf(b.id).map(l => l.name).join('; '), b.added.slice(0, 10)]);
     download(`pagelog-${stamp()}.csv`, '﻿' + [head, ...rows].map(r => r.map(csvCell).join(',')).join('\n'), 'text/csv');
   },
@@ -190,7 +190,7 @@ actions({
       } });
   },
   wipe: async () => {
-    if (!(await confirmSheet({ title: 'Erase everything?', text: 'All books, reads, lists, series and settings on this phone will be deleted. Export a backup first if you might want them back.', ok: 'Erase all', danger: true }))) return;
+    if (!(await confirmSheet({ title: 'Erase everything?', text: 'All books, reads, lists, series, universes and settings on this phone will be deleted. Export a backup first if you might want them back.', ok: 'Erase all', danger: true }))) return;
     const v = await promptSheet({ title: 'Type ERASE to confirm', placeholder: 'ERASE', ok: 'Erase' });
     if ((v || '').trim().toUpperCase() !== 'ERASE') return toast('Nothing was erased');
     resetAll(); toast('All data erased');

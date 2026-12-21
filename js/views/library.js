@@ -1,5 +1,6 @@
 /* Library: books (with filters/sort), lists, series, categories. */
-import { S, commit, allBooks, isRead, pct, lastFinishedKey, listBooks, seriesProgress, createList, createSeries, addCategory, allCategories } from '../store.js';
+import { S, commit, allBooks, isRead, pct, lastFinishedKey, listBooks, seriesProgress, createList, createSeries, addCategory, allCategories,
+  universeProgress, universeOfSeries, createUniverse } from '../store.js';
 import { esc, icon, cover, stars, fmtNum, fmtRating, plural, emptyState, openSheet, closeSheet, promptSheet, catColor, STATUS } from '../ui.js';
 import { actions, nav } from '../actions.js';
 import { bcard } from './home.js';
@@ -22,8 +23,8 @@ export function sortBooks(list, how = S.settings.sort) {
 }
 const lastName = b => (b.authors[0] || '').split(' ').pop();
 
-export function brow(b, { lead = '' } = {}) {
-  const meta = [];
+export function brow(b, { lead = '', tag = '' } = {}) {
+  const meta = tag ? [tag] : [];
   if (b.status === 'reading') meta.push(`<span class="tg reading">${pct(b)}%</span>`);
   else meta.push(`<span class="tg ${b.status}">${STATUS[b.status]}</span>`);
   if (b.reads.some(r => r.pre)) meta.push('<span class="tg pre">pre-app</span>');
@@ -44,9 +45,28 @@ export function statusPills(books, cur, act = 'libst') {
     .map(([k, l]) => `<button class="pill ${cur === k ? 'on' : ''}" data-a="${act}" data-v="${k}">${k !== 'all' ? `<span class="dot ${k}" style="box-shadow:none;width:7px;height:7px"></span>` : ''}${l}<span class="c">${n(k)}</span></button>`).join('')}</div>`;
 }
 
-function stack(books) {
+export function stack(books) {
   const bs = books.slice(0, 3);
   return `<div class="stack">${bs.length ? bs.map(b => cover(b, { size: 'S' })).join('') : `<div class="ph">${icon('plus')}</div>`}</div>`;
+}
+
+export function seriesCard(s, p, { uni = true } = {}) {
+  const u = uni && universeOfSeries(s.id);
+  return `<a class="coll" href="#/series/${s.id}">${stack(p.books)}<div class="grow" style="min-width:0"><div class="t ellip">${esc(s.name)}${p.complete ? ` <span class="tg ok" style="vertical-align:3px">Complete</span>` : ''}</div>
+    <div class="s">${p.finished} of ${p.total} read${p.missing ? ` · ${p.missing} not in library` : ''}</div>
+    ${u ? `<div class="uin">${icon('universe')}${esc(u.name)}</div>` : ''}
+    <div class="bars"><div class="bl">${icon('book')}<div class="bar thin done"><i style="width:${p.pctBooks}%"></i></div>${p.pctBooks}%</div>
+    ${p.pagesTotal ? `<div class="bl">${icon('hash')}<div class="bar thin"><i style="width:${p.pctPages}%"></i></div>${fmtNum(p.pagesRead)}/${p.missing ? '~' : ''}${fmtNum(p.pagesEst)} p</div>` : ''}</div></div></a>`;
+}
+
+/** A universe as a card: covers from each of its parts, what it holds, books and pages read. */
+export function universeCard(u, p) {
+  const covers = p.parts.map(x => x.k === 's' ? x.p.books[0] : x.b).filter(Boolean);
+  const holds = [p.seriesCount ? plural(p.seriesCount, 'series', 'series') : '', p.standalone ? `${p.standalone} standalone` : ''].filter(Boolean).join(' · ') || 'Empty';
+  return `<a class="coll" href="#/universe/${u.id}">${stack(covers)}<div class="grow" style="min-width:0"><div class="t ellip">${esc(u.name)}${p.complete ? ` <span class="tg ok" style="vertical-align:3px">Complete</span>` : ''}</div>
+    <div class="s">${holds}${p.total ? ` · ${p.finished} of ${p.total} read` : ''}</div>
+    ${p.total ? `<div class="bars"><div class="bl">${icon('book')}<div class="bar thin done"><i style="width:${p.pctBooks}%"></i></div>${p.pctBooks}%</div>
+    ${p.pagesTotal ? `<div class="bl">${icon('hash')}<div class="bar thin"><i style="width:${p.pctPages}%"></i></div>${fmtNum(p.pagesRead)}/${p.missing ? '~' : ''}${fmtNum(p.pagesEst)} p</div>` : ''}</div>` : ''}</div></a>`;
 }
 
 export function render(ctx) {
@@ -55,7 +75,7 @@ export function render(ctx) {
   const books = allBooks();
   const top = `<div class="pagetitle">Library</div><div class="row" style="gap:8px">
     ${st.tab === 'books' ? `<button class="iconbtn" data-a="libsort" aria-label="Sort">${icon('sort')}</button><button class="iconbtn" data-a="libview" aria-label="View">${icon(S.settings.view === 'rows' ? 'grid' : 'rows')}</button>` : ''}</div>`;
-  const tabs = `<div class="seg">${[['books', 'Books'], ['lists', 'Lists'], ['series', 'Series'], ['cats', 'Categories']]
+  const tabs = `<div class="seg libtabs">${[['books', 'Books'], ['lists', 'Lists'], ['series', 'Series'], ['universes', 'Universes'], ['cats', 'Categories']]
     .map(([k, l]) => `<button class="${st.tab === k ? 'on' : ''}" data-a="libtab" data-v="${k}">${l}</button>`).join('')}</div>`;
   let body = '';
   if (st.tab === 'books') {
@@ -82,11 +102,14 @@ export function render(ctx) {
     const ser = Object.values(S.series).map(s => ({ s, p: seriesProgress(s.id) }))
       .sort((a, c) => (a.p.complete - c.p.complete) || (c.p.finished - a.p.finished) || a.s.name.localeCompare(c.s.name));
     body = `${tabs}<button class="btn block mt12" data-a="newseries">${icon('plus')}New series</button><div class="mt12">` +
-      (ser.length ? ser.map(({ s, p }) => `<a class="coll" href="#/series/${s.id}">${stack(p.books)}<div class="grow" style="min-width:0"><div class="t ellip">${esc(s.name)}${p.complete ? ` <span class="tg ok" style="vertical-align:3px">Complete</span>` : ''}</div>
-          <div class="s">${p.finished} of ${p.total} read${p.missing ? ` · ${p.missing} not in library` : ''}</div>
-          <div class="bars"><div class="bl">${icon('book')}<div class="bar thin done"><i style="width:${p.pctBooks}%"></i></div>${p.pctBooks}%</div>
-          ${p.pagesTotal ? `<div class="bl">${icon('hash')}<div class="bar thin"><i style="width:${p.pctPages}%"></i></div>${fmtNum(p.pagesRead)}/${p.missing ? '~' : ''}${fmtNum(p.pagesEst)} p</div>` : ''}</div></div></a>`).join('')
+      (ser.length ? ser.map(({ s, p }) => seriesCard(s, p)).join('')
         : emptyState('series', 'No series yet', 'Group books into a series from a book’s page (Organize → Series), or create one here and add books to it.')) + '</div>';
+  } else if (st.tab === 'universes') {
+    const us = Object.values(S.universes).map(u => ({ u, p: universeProgress(u.id) }))
+      .sort((a, c) => (a.p.complete - c.p.complete) || (c.p.finished - a.p.finished) || a.u.name.localeCompare(c.u.name));
+    body = `${tabs}<button class="btn block mt12" data-a="newuniverse">${icon('plus')}New universe</button><div class="mt12">` +
+      (us.length ? us.map(({ u, p }) => universeCard(u, p)).join('')
+        : emptyState('universe', 'No universes yet', 'A universe groups series set in the same world — prequels, sequels and spin-offs, or series an author later joined into one, like Asimov’s Robot, Empire and Foundation books. Standalone books can join too.')) + '</div>';
   } else {
     const cats = allCategories();
     const used = cats.map(c => ({ c, bs: books.filter(b => b.cats.includes(c)) })).filter(x => x.bs.length).sort((a, b) => b.bs.length - a.bs.length);
@@ -102,6 +125,8 @@ export function render(ctx) {
 }
 
 export function mount(root) {
+  const tabs = root.querySelector('.libtabs'), on = tabs?.querySelector('.on');
+  if (tabs && on && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = on.offsetLeft - (tabs.clientWidth - on.offsetWidth) / 2;
   const q = root.querySelector('#libq');
   if (q) q.oninput = () => {
     st.q = q.value;
@@ -120,5 +145,6 @@ actions({
     { mount: el => el.onclick = async e => { const s = e.target.closest('[data-s]'); if (!s) return; S.settings.sort = s.dataset.s; await closeSheet(); commit(); } }),
   newlist: async () => { const n = await promptSheet({ title: 'New list', label: 'Name', placeholder: 'e.g. Summer 2027', ok: 'Create' }); if (n && n.trim()) { const l = createList(n); commit(); nav.go('#/list/' + l.id); } },
   newseries: async () => { const n = await promptSheet({ title: 'New series', label: 'Series name', placeholder: 'e.g. The Witcher', ok: 'Create' }); if (n && n.trim()) { const s = createSeries(n); commit(); nav.go('#/series/' + s.id); } },
+  newuniverse: async () => { const n = await promptSheet({ title: 'New universe', label: 'Universe name', placeholder: 'e.g. Asimov’s Foundation universe', ok: 'Create' }); if (n && n.trim()) { const u = createUniverse(n); commit(); nav.go('#/universe/' + u.id); } },
   newcat: async () => { const n = await promptSheet({ title: 'New category', label: 'Name', placeholder: 'e.g. Romanian literature', ok: 'Add' }); if (n && n.trim()) { const c = addCategory(n); commit(); nav.go('#/cat/' + encodeURIComponent(c)); } }
 });

@@ -13,8 +13,8 @@ import * as Editions from './views/editions.js';
 import * as Stats from './views/stats.js';
 import * as Settings from './views/settings.js';
 
-const routes = { home: Home, library: Library, list: Coll, series: Coll, cat: Coll, book: Book, add: Add, editions: Editions, stats: Stats, settings: Settings };
-const navOf = { home: 'home', library: 'library', list: 'library', series: 'library', cat: 'library', book: 'library', add: 'add', editions: 'add', stats: 'stats', settings: 'settings' };
+const routes = { home: Home, library: Library, list: Coll, series: Coll, universe: Coll, cat: Coll, book: Book, add: Add, editions: Editions, stats: Stats, settings: Settings };
+const navOf = { home: 'home', library: 'library', list: 'library', series: 'library', universe: 'library', cat: 'library', book: 'library', add: 'add', editions: 'add', stats: 'stats', settings: 'settings' };
 const NAV = { home: ['Home', 'home'], library: ['Library', 'library'], add: ['Add', 'plus'], stats: ['Stats', 'stats'], settings: ['Settings', 'settings'] };
 
 function parse() {

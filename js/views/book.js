@@ -1,9 +1,10 @@
 /* Book detail. */
-import { S, commit, getBook, openRead, doneReads, pct, setRating, setPage, listsOf, removeBook, restoreBook, today, daysBetween, toggleInList, seriesProgress } from '../store.js';
+import { S, commit, getBook, openRead, doneReads, pct, setRating, setPage, listsOf, removeBook, restoreBook, today, daysBetween, toggleInList, seriesProgress,
+  universeOfBook, universeOfSeries, universeProgress } from '../store.js';
 import { esc, icon, cover, stars, seg, toast, fmtDate, fmtNum, fmtDays, fmtRating, langName, openSheet, closeSheet, confirmSheet, emptyState, catColor } from '../ui.js';
 import { fmtIsbn } from '../isbn.js';
 import { actions, nav } from '../actions.js';
-import { pageSheet, finishSheet, readSheet, changeStatus, seriesSheet, listsSheet, catsSheet, editSheet } from './sheets.js';
+import { pageSheet, finishSheet, readSheet, changeStatus, seriesSheet, listsSheet, catsSheet, editSheet, universeSheet } from './sheets.js';
 import { openEditions } from './add.js';
 
 export function readLabel(r) {
@@ -20,6 +21,7 @@ export function render(ctx) {
   const reads = [...b.reads].sort((a, c) => (c.end || c.start || (c.year ? c.year + '' : '0')).localeCompare(a.end || a.start || (a.year ? a.year + '' : '0')));
   const lists = listsOf(b.id);
   const ser = b.series && S.series[b.series.id];
+  const uni = universeOfBook(b), viaSeries = uni && ser && universeOfSeries(ser.id)?.id === uni.id;
   let prog = '';
   if (b.status === 'reading') {
     const P = b.pages || 0, p = pct(b);
@@ -47,7 +49,7 @@ export function render(ctx) {
       ${cover(b, { size: 'L' })}
       <h1>${esc(b.title)}</h1>${b.subtitle ? `<div class="sub">${esc(b.subtitle)}</div>` : ''}
       <div class="au">${esc(b.authors.join(', ') || 'Unknown author')}</div>
-      ${ser ? `<a class="serieslink" href="#/series/${ser.id}">${icon('series')}${esc(ser.name)} · #${b.series.n}</a>` : ''}
+      ${ser || uni ? `<div class="herolinks">${ser ? `<a class="serieslink" href="#/series/${ser.id}">${icon('series')}${esc(ser.name)} · #${b.series.n}</a>` : ''}${uni ? `<a class="serieslink uni" href="#/universe/${uni.id}">${icon('universe')}${esc(uni.name)}</a>` : ''}</div>` : ''}
     </div>
     <div class="mt16">${seg([['tbr', 'To read', 'bookmark', 'tbr'], ['reading', 'Reading', 'book', 'reading'], ['finished', 'Finished', 'bookcheck', 'finished']], b.status, 'status')}</div>
     ${prog}
@@ -62,6 +64,8 @@ export function render(ctx) {
     <div class="card">
       <div class="row"><div class="lbl grow">Series</div><button class="btn sm" data-a="series" data-id="${b.id}">${ser ? 'Change' : 'Add to series'}</button></div>
       ${ser ? (() => { const sp = seriesProgress(ser.id); return `<a href="#/series/${ser.id}" class="row mt8"><div class="grow"><b>${esc(ser.name)}</b> <span class="muted">· book ${b.series.n}${sp.total ? ` of ${sp.total}` : ''}</span><div class="bar thin done mt8"><i style="width:${sp.pctBooks}%"></i></div></div><span class="faint">${icon('right')}</span></a>`; })() : ''}
+      <div class="row mt16"><div class="lbl grow">Universe</div><button class="btn sm" data-a="universe" data-id="${b.id}">${uni ? 'Change' : 'Add to universe'}</button></div>
+      ${uni ? (() => { const up = universeProgress(uni.id); return `<a href="#/universe/${uni.id}" class="row mt8"><div class="grow"><b>${esc(uni.name)}</b> <span class="muted">· ${viaSeries ? `with ${esc(ser.name)}` : 'standalone'} · ${up.finished} of ${up.total} read</span><div class="bar thin done mt8"><i style="width:${up.pctBooks}%"></i></div></div><span class="faint">${icon('right')}</span></a>`; })() : ''}
       <div class="row mt16"><div class="lbl grow">Lists</div><button class="btn sm" data-a="lists" data-id="${b.id}">Edit</button></div>
       <div class="chips mt8">${lists.length ? lists.map(l => `<a class="chip on" href="#/list/${l.id}">${icon('list')}${esc(l.name)}</a>`).join('') : '<span class="tiny faint">Not on any list</span>'}</div>
       <div class="row mt16"><div class="lbl grow">Categories</div><button class="btn sm" data-a="cats" data-id="${b.id}">Edit</button></div>
@@ -99,6 +103,7 @@ actions({
   addread: d => readSheet(getBook(d.id), null),
   editread: d => readSheet(getBook(d.id), d.r),
   series: d => seriesSheet(getBook(d.id)),
+  universe: d => universeSheet(uniTarget(getBook(d.id))),
   lists: d => listsSheet(getBook(d.id)),
   cats: d => catsSheet(getBook(d.id)),
   edit: d => editSheet(getBook(d.id)),
@@ -119,15 +124,21 @@ actions({
       <button data-m="ed">${icon('editions')}Change edition</button>
       <button data-m="read">${icon('history')}Add a past read</button>
       <button data-m="series">${icon('series')}Series</button>
+      <button data-m="universe">${icon('universe')}Universe</button>
       <button data-m="lists">${icon('list')}Lists</button>
       <button data-m="cats">${icon('tag')}Categories</button>
       <button data-m="rm" class="danger">${icon('trash')}Remove from library</button></div>`,
       { mount: el => el.onclick = async e => {
         const m = e.target.closest('[data-m]')?.dataset.m; if (!m) return;
         await closeSheet();
-        ({ edit: () => editSheet(b), ed: () => actionsRef.chgEd({ id: b.id }), read: () => readSheet(b, null), series: () => seriesSheet(b),
+        ({ edit: () => editSheet(b), ed: () => actionsRef.chgEd({ id: b.id }), read: () => readSheet(b, null), series: () => seriesSheet(b), universe: () => universeSheet(uniTarget(b)),
            lists: () => listsSheet(b), cats: () => catsSheet(b), rm: () => actionsRef.remove({ id: b.id }) })[m]();
       } });
   }
 });
 import { ACTIONS as actionsRef } from '../actions.js';
+/* What a book's universe belongs to: a book in a series goes with its series, unless it was added to a universe on its own. */
+function uniTarget(b) {
+  const solo = Object.values(S.universes).some(u => u.items.some(i => i.k === 'b' && i.id === b.id));
+  return b.series && S.series[b.series.id] && !solo ? { k: 's', id: b.series.id } : { k: 'b', id: b.id };
+}

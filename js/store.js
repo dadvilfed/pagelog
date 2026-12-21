@@ -20,7 +20,7 @@ export const uid = (p = '') => p + Math.random().toString(36).slice(2, 8) + Date
 /* ---------- state ---------- */
 function blank() {
   return {
-    v: 1, books: {}, lists: {}, series: {}, categories: [...PRESET_CATS],
+    v: 1, books: {}, lists: {}, series: {}, universes: {}, categories: [...PRESET_CATS],
     settings: { gbKey: '', lang: '', goal: 0, view: 'grid', sort: 'added', startedAt: today() }
   };
 }
@@ -38,6 +38,11 @@ function migrate(d) {
     bk.status = bk.status || 'tbr';
   }
   for (const l of Object.values(d.lists)) l.books = (l.books || []).filter(id => d.books[id]);
+  d.universes = d.universes && typeof d.universes === 'object' ? d.universes : {};
+  const placed = new Set();   // a series or a standalone book sits in one universe only
+  for (const u of Object.values(d.universes)) {
+    u.items = (u.items || []).filter(i => (i.k === 's' ? d.series[i.id] : i.k === 'b' && d.books[i.id]) && !placed.has(i.k + i.id) && placed.add(i.k + i.id));
+  }
   return d;
 }
 
@@ -120,14 +125,17 @@ export function replaceEdition(b, ed) {
 export function updateDetails(b, patch) { Object.assign(b, patch); if (b.pages && b.page > b.pages) b.page = b.pages; touch(b); }
 
 export function removeBook(b) {
-  const snap = { book: JSON.parse(JSON.stringify(b)), lists: Object.values(S.lists).filter(l => l.books.includes(b.id)).map(l => [l.id, l.books.indexOf(b.id)]) };
+  const snap = { book: JSON.parse(JSON.stringify(b)), lists: Object.values(S.lists).filter(l => l.books.includes(b.id)).map(l => [l.id, l.books.indexOf(b.id)]),
+    universes: Object.values(S.universes).map(u => [u.id, u.items.findIndex(i => i.k === 'b' && i.id === b.id)]).filter(x => x[1] >= 0) };
   for (const l of Object.values(S.lists)) l.books = l.books.filter(x => x !== b.id);
+  detachFromUniverses('b', b.id);
   delete S.books[b.id];
   return snap;
 }
 export function restoreBook(snap) {
   S.books[snap.book.id] = snap.book;
   for (const [lid, idx] of snap.lists) if (S.lists[lid]) S.lists[lid].books.splice(idx, 0, snap.book.id);
+  for (const [uid, idx] of snap.universes || []) if (S.universes[uid]) S.universes[uid].items.splice(idx, 0, { k: 'b', id: snap.book.id });
 }
 
 /* ---------- reading status ---------- */
@@ -257,7 +265,7 @@ export function setBookSeries(b, sid, n) {
   }
   touch(b);
 }
-export function deleteSeries(sid) { for (const b of seriesBooks(sid)) b.series = null; delete S.series[sid]; }
+export function deleteSeries(sid) { for (const b of seriesBooks(sid)) b.series = null; detachFromUniverses('s', sid); delete S.series[sid]; }
 
 /** Series progress: books + pages (partial pages of books in progress count). */
 export function seriesProgress(sid) {
@@ -272,6 +280,60 @@ export function seriesProgress(sid) {
   // books not in the library yet are estimated at the series' average length
   const pagesEst = pagesTotal + (missing && known.length ? Math.round(missing * pagesTotal / known.length) : 0);
   return { books, total, finished, reading, pagesTotal, pagesEst, pagesRead, missing,
+    pctBooks: total ? Math.round(finished / total * 100) : 0,
+    pctPages: pagesEst ? Math.round(pagesRead / pagesEst * 100) : 0,
+    complete: total > 0 && finished >= total };
+}
+
+/* ---------- universes ----------
+   A universe groups series (and standalone books) set in one world: prequels, sequels, spin-offs, or series an
+   author later joined together. S.universes[id] = { id, name, items: [{ k: 's', id: seriesId } | { k: 'b', id: bookId }] },
+   items in the reading order the user chooses. A series or a standalone book belongs to one universe at most. */
+export function createUniverse(name) {
+  const id = uid('u');
+  S.universes[id] = { id, name: name.trim() || 'Untitled universe', items: [], created: new Date().toISOString() };
+  return S.universes[id];
+}
+function detachFromUniverses(k, id) { for (const u of Object.values(S.universes)) u.items = u.items.filter(i => !(i.k === k && i.id === id)); }
+/** Put a series ('s') or a standalone book ('b') into a universe (or none), at the end of its reading order. */
+export function setUniverse(k, id, uId) {
+  const cur = Object.values(S.universes).find(u => u.items.some(i => i.k === k && i.id === id));
+  if (cur && cur.id === uId) return;
+  detachFromUniverses(k, id);
+  if (uId && S.universes[uId]) S.universes[uId].items.push({ k, id });
+}
+export const universeOfSeries = sid => Object.values(S.universes).find(u => u.items.some(i => i.k === 's' && i.id === sid)) || null;
+/** A book's universe: through its series, or as a standalone book. */
+export const universeOfBook = b => (b.series && universeOfSeries(b.series.id))
+  || Object.values(S.universes).find(u => u.items.some(i => i.k === 'b' && i.id === b.id)) || null;
+export function moveUniverseItem(uId, idx, dir) {
+  const u = S.universes[uId]; if (!u) return;
+  u.items = universeItems(uId);   // drop hidden entries first so positions match what's on screen
+  const it = u.items, j = idx + dir;
+  if (j < 0 || j >= it.length) return;
+  [it[idx], it[j]] = [it[j], it[idx]];
+}
+export const deleteUniverse = uId => { delete S.universes[uId]; };
+/** Entries in reading order. A standalone book that has since joined one of the universe's series shows with that series only. */
+export function universeItems(uId) {
+  const u = S.universes[uId]; if (!u) return [];
+  const sids = new Set(u.items.filter(i => i.k === 's' && S.series[i.id]).map(i => i.id));
+  return u.items.filter(i => i.k === 's' ? S.series[i.id] : (S.books[i.id] && !(S.books[i.id].series && sids.has(S.books[i.id].series.id))));
+}
+/** Universe progress: its series' progress added up, plus its standalone books. */
+export function universeProgress(uId) {
+  const parts = universeItems(uId).map(i => i.k === 's' ? { ...i, p: seriesProgress(i.id) } : { ...i, b: S.books[i.id] });
+  const sp = parts.filter(x => x.k === 's').map(x => x.p), solo = parts.filter(x => x.k === 'b').map(x => x.b);
+  const sum = f => sp.reduce((a, p) => a + p[f], 0);
+  const books = [...sp.flatMap(p => p.books), ...solo];
+  const total = sum('total') + solo.length;
+  const finished = sum('finished') + solo.filter(isRead).length;
+  const soloPages = solo.reduce((a, b) => a + (b.pages || 0), 0);
+  const pagesRead = sum('pagesRead') + solo.reduce((a, b) => a + (isRead(b) ? (b.pages || 0) : b.status === 'reading' ? b.page : 0), 0);
+  const pagesTotal = sum('pagesTotal') + soloPages, pagesEst = sum('pagesEst') + soloPages;
+  return { parts, books, total, finished, reading: books.filter(b => b.status === 'reading').length,
+    pagesRead, pagesTotal, pagesEst, missing: sum('missing'),
+    seriesCount: sp.length, seriesDone: sp.filter(p => p.complete).length, standalone: solo.length,
     pctBooks: total ? Math.round(finished / total * 100) : 0,
     pctPages: pagesEst ? Math.round(pagesRead / pagesEst * 100) : 0,
     complete: total > 0 && finished >= total };
