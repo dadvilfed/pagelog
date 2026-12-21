@@ -229,13 +229,21 @@ export function setPage(b, p) {
 export function setRating(b, v) { b.rating = Math.max(0, Math.min(5, Math.round(v * 2) / 2)); touch(b); }
 
 /* ---------- lists ---------- */
-export function createList(name) {
+/* An ordered list keeps the books in the order the user sets (a reading order), numbered, whatever their status. */
+export function createList(name, ordered = false) {
   const id = uid('l');
-  S.lists[id] = { id, name: name.trim() || 'Untitled list', books: [], created: new Date().toISOString() };
+  S.lists[id] = { id, name: name.trim() || 'Untitled list', books: [], ordered: !!ordered, created: new Date().toISOString() };
   return S.lists[id];
 }
 export const renameList = (id, name) => { if (S.lists[id] && name.trim()) S.lists[id].name = name.trim(); };
 export const deleteList = id => { delete S.lists[id]; };
+const moveIn = (arr, from, to) => { if (from === to || from < 0 || to < 0 || from >= arr.length || to >= arr.length) return; arr.splice(to, 0, arr.splice(from, 1)[0]); };
+/** Move a book within a list, by position in l.books. */
+export function moveInList(lid, from, to) {
+  const l = S.lists[lid]; if (!l) return;
+  l.books = l.books.filter(id => S.books[id]);
+  moveIn(l.books, from, to);
+}
 export function toggleInList(lid, bid, on) {
   const l = S.lists[lid]; if (!l) return;
   const has = l.books.includes(bid);
@@ -306,12 +314,10 @@ export const universeOfSeries = sid => Object.values(S.universes).find(u => u.it
 /** A book's universe: through its series, or as a standalone book. */
 export const universeOfBook = b => (b.series && universeOfSeries(b.series.id))
   || Object.values(S.universes).find(u => u.items.some(i => i.k === 'b' && i.id === b.id)) || null;
-export function moveUniverseItem(uId, idx, dir) {
+export function moveUniverseItem(uId, from, to) {
   const u = S.universes[uId]; if (!u) return;
   u.items = universeItems(uId);   // drop hidden entries first so positions match what's on screen
-  const it = u.items, j = idx + dir;
-  if (j < 0 || j >= it.length) return;
-  [it[idx], it[j]] = [it[j], it[idx]];
+  moveIn(u.items, from, to);
 }
 export const deleteUniverse = uId => { delete S.universes[uId]; };
 /** Entries in reading order. A standalone book that has since joined one of the universe's series shows with that series only. */

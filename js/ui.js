@@ -154,6 +154,65 @@ export function promptSheet({ title, label = '', value = '', placeholder = '', o
   });
 }
 
+/* ---------- reorder: drag a row by its handle, or nudge it with the arrows ---------- */
+/** rows(): [{ title, sub }] in current order; move(from, to) changes the order; remove(i) (optional) takes a row out.
+    Each change is passed to onChange (e.g. commit) and the rows are redrawn. */
+export function reorderSheet({ title, sub = '', rows, move, remove = null, onChange = () => {}, empty = 'Nothing here.' }) {
+  const html = () => {
+    const rs = rows();
+    return rs.map((r, i) => `<div class="orow" data-i="${i}"><div class="grip" data-grip aria-label="Drag to reorder">${icon('grip')}</div><div class="oi">${i + 1}</div>
+      <div class="grow" style="min-width:0"><div class="ellip" style="font-weight:650">${esc(r.title)}</div><div class="tiny faint ellip">${r.sub || ''}</div></div>
+      <button class="iconbtn" data-mv="-1" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">${icon('up')}</button>
+      <button class="iconbtn" data-mv="1" data-i="${i}" ${i === rs.length - 1 ? 'disabled' : ''} aria-label="Move down">${icon('down')}</button>
+      ${remove ? `<button class="iconbtn" data-rm="${i}" aria-label="Remove">${icon('x')}</button>` : ''}</div>`).join('')
+      || `<div class="note">${icon('info')}<span>${empty}</span></div>`;
+  };
+  const changed = el => { onChange(); el.querySelector('#ro').innerHTML = html(); };
+  openSheet(`<h2>${esc(title)}</h2>${sub ? `<div class="sheet-sub">${sub}</div>` : ''}
+    <div id="ro" class="mt12 olist">${html()}</div><div class="sheetfoot"><button class="btn primary" data-x="done">Done</button></div>`,
+    { mount: el => {
+      el.onclick = e => {
+        const mv = e.target.closest('[data-mv]'), rm = e.target.closest('[data-rm]');
+        if (mv) { const i = +mv.dataset.i; move(i, i + +mv.dataset.mv); changed(el); }
+        else if (rm) { remove(+rm.dataset.rm); changed(el); }
+        else if (e.target.closest('[data-x="done"]')) closeSheet();
+      };
+      el.onpointerdown = e => {
+        const grip = e.target.closest('[data-grip]'); if (!grip) return;
+        e.preventDefault();
+        const box = el.querySelector('#ro'), rowsEl = [...box.querySelectorAll('.orow')], row = grip.closest('.orow');
+        const from = rowsEl.indexOf(row), tops = rowsEl.map(r => r.offsetTop), hs = rowsEl.map(r => r.offsetHeight);
+        const y0 = e.clientY, s0 = el.scrollTop; let y = y0, to = from, raf = 0;
+        row.classList.add('drag'); box.classList.add('dragging');
+        try { grip.setPointerCapture(e.pointerId); } catch {}
+        const place = () => {
+          const dy = y - y0 + el.scrollTop - s0, mid = tops[from] + hs[from] / 2 + dy;
+          to = from;
+          rowsEl.forEach((r, j) => { if (j < from && mid < tops[j] + hs[j] / 2) to = Math.min(to, j); if (j > from && mid > tops[j] + hs[j] / 2) to = Math.max(to, j); });
+          rowsEl.forEach((r, j) => {
+            if (j === from) r.style.transform = `translateY(${dy}px)`;
+            else r.style.transform = to < from && j >= to && j < from ? `translateY(${hs[from]}px)` : to > from && j > from && j <= to ? `translateY(${-hs[from]}px)` : '';
+          });
+        };
+        const tick = () => {   // scroll the sheet while dragging near its top or bottom edge
+          const r = el.getBoundingClientRect(), edge = 70;
+          const v = y < r.top + edge ? -Math.ceil((r.top + edge - y) / 6) : y > r.bottom - edge ? Math.ceil((y - (r.bottom - edge)) / 6) : 0;
+          if (v) { el.scrollTop += v; place(); }
+          raf = requestAnimationFrame(tick);
+        };
+        raf = requestAnimationFrame(tick);
+        const moveH = ev => { y = ev.clientY; place(); };
+        const end = () => {
+          cancelAnimationFrame(raf);
+          grip.removeEventListener('pointermove', moveH); grip.removeEventListener('pointerup', end); grip.removeEventListener('pointercancel', end);
+          box.classList.remove('dragging'); rowsEl.forEach(r => { r.style.transform = ''; r.classList.remove('drag'); });
+          if (to !== from) { move(from, to); changed(el); }
+        };
+        grip.addEventListener('pointermove', moveH); grip.addEventListener('pointerup', end); grip.addEventListener('pointercancel', end);
+      };
+    } });
+}
+
 /* ---------- misc ---------- */
 /** Long descriptions are clamped with a fade; short ones are shown whole. */
 export function fixDesc(root) {

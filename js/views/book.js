@@ -67,7 +67,7 @@ export function render(ctx) {
       <div class="row mt16"><div class="lbl grow">Universe</div><button class="btn sm" data-a="universe" data-id="${b.id}">${uni ? 'Change' : 'Add to universe'}</button></div>
       ${uni ? (() => { const up = universeProgress(uni.id); return `<a href="#/universe/${uni.id}" class="row mt8"><div class="grow"><b>${esc(uni.name)}</b> <span class="muted">· ${viaSeries ? `with ${esc(ser.name)}` : 'standalone'} · ${up.finished} of ${up.total} read</span><div class="bar thin done mt8"><i style="width:${up.pctBooks}%"></i></div></div><span class="faint">${icon('right')}</span></a>`; })() : ''}
       <div class="row mt16"><div class="lbl grow">Lists</div><button class="btn sm" data-a="lists" data-id="${b.id}">Edit</button></div>
-      <div class="chips mt8">${lists.length ? lists.map(l => `<a class="chip on" href="#/list/${l.id}">${icon('list')}${esc(l.name)}</a>`).join('') : '<span class="tiny faint">Not on any list</span>'}</div>
+      <div class="chips mt8">${lists.length ? lists.map(l => `<a class="chip on" href="#/list/${l.id}">${icon(l.ordered ? 'hash' : 'list')}${esc(l.name)}${l.ordered ? ` · #${l.books.filter(x => S.books[x]).indexOf(b.id) + 1}` : ''}</a>`).join('') : '<span class="tiny faint">Not on any list</span>'}</div>
       <div class="row mt16"><div class="lbl grow">Categories</div><button class="btn sm" data-a="cats" data-id="${b.id}">Edit</button></div>
       <div class="chips mt8">${b.cats.length ? b.cats.map(c => `<a class="chip on" href="#/cat/${encodeURIComponent(c)}" style="border-color:${catColor(c, S.categories)}66;color:${catColor(c, S.categories)};background:${catColor(c, S.categories)}1c">${esc(c)}</a>`).join('') : '<span class="tiny faint">No categories</span>'}</div>
     </div>

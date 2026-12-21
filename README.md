@@ -11,7 +11,7 @@ A private, mobile-first book tracker that installs on your Android home screen. 
 - **Statuses:** To read / Reading / Finished. Re-reads are supported and each read is kept in the book's history.
 - **"Read before Pagelog" toggle.** For books you read before using the app. These need no dates; a rough year is optional. They count toward books, pages, categories, ratings and series, but are left out of reading-time stats.
 - **Page progress.** Update by page or %, use quick +5/+10/+25/+50 buttons, and see your pace and an estimate of days left.
-- **Custom lists**, **series** (numbered, with book and page progress, and gaps for volumes you don't own) and **categories** (24 presets plus your own).
+- **Custom lists**, plain or **ordered** (numbered reading orders you rearrange by dragging; books keep their place whatever their status), **series** (numbered, with book and page progress, and gaps for volumes you don't own) and **categories** (24 presets plus your own).
 - **Universes** group series set in one world (prequels, sequels, spin-offs, or series an author later joined, like Asimov's Robot, Empire and Foundation), plus standalone books, in your own reading order, with combined book and page progress.
 - **Half-star ratings out of 5.** Tap or drag.
 - **Stats:**

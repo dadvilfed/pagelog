@@ -1,8 +1,8 @@
 /* Detail pages for a list, a series, or a category. */
 import { S, commit, allBooks, isRead, listBooks, seriesBooks, seriesProgress, toggleInList, renameList, deleteList,
-  setBookSeries, deleteSeries, toggleCat, renameCategory, deleteCategory, pct, createSeries,
+  setBookSeries, deleteSeries, toggleCat, renameCategory, deleteCategory, pct, createSeries, createList, moveInList,
   universeProgress, universeItems, universeOfSeries, setUniverse, moveUniverseItem, deleteUniverse } from '../store.js';
-import { esc, icon, cover, fmtNum, plural, emptyState, openSheet, closeSheet, promptSheet, confirmSheet, toast, catColor, STATUS } from '../ui.js';
+import { esc, icon, cover, fmtNum, plural, emptyState, openSheet, closeSheet, promptSheet, confirmSheet, toast, catColor, STATUS, reorderSheet } from '../ui.js';
 import { actions, nav } from '../actions.js';
 import { pickerSheet, universeSheet } from './sheets.js';
 import { bookCollection, statusPills, sortBooks, brow, seriesCard, stack } from './library.js';
@@ -27,14 +27,24 @@ export function render(ctx) {
     const l = S.lists[id];
     if (!l) return { top: backBtn, body: emptyState('list', 'List not found', '') };
     const books = listBooks(id);
-    const shown = sortBooks(books.filter(b => st.status === 'all' || b.status === st.status));
+    const empty = emptyState('list', books.length ? 'Nothing here' : 'Empty list', books.length ? 'No books with this status.' : 'Add books from your library, or from a book’s page (Organize → Lists).');
+    const keep = b => st.status === 'all' || b.status === st.status;
+    let shown, next = '';
+    if (l.ordered) {   // your order, numbered; filtering by status keeps each book's number
+      const rows = books.map((b, i) => keep(b) ? brow(b, { lead: `<div class="idx">${i + 1}</div>` }) : '').join('');
+      shown = rows ? `<div class="serieslist">${rows}</div>` : empty;
+      const nb = books.find(b => !isRead(b));
+      if (nb) next = `<a class="upnext mt12" href="#/book/${nb.id}">${icon(nb.status === 'reading' ? 'book' : 'right')}<span class="grow ellip">${nb.status === 'reading' ? 'Reading now' : 'Up next'}: <b>#${books.indexOf(nb) + 1} ${esc(nb.title)}</b></span></a>`;
+    } else shown = bookCollection(sortBooks(books.filter(keep)), { emptyHtml: empty });
     return {
       top: `${backBtn}<div class="grow"></div><button class="iconbtn" data-a="cmenu" data-k="list" data-id="${id}">${icon('more')}</button>`,
-      body: `<div class="colhead"><div class="lbl">List</div><h1>${esc(l.name)}</h1></div>
-        ${books.length ? summary(books) : ''}
-        <button class="btn block mt12" data-a="cadd" data-k="list" data-id="${id}">${icon('plus')}Add books from library</button>
+      body: `<div class="colhead"><div class="lbl">${l.ordered ? 'Ordered list' : 'List'}</div><h1>${esc(l.name)}</h1></div>
+        ${books.length ? summary(books, next) : ''}
+        ${l.ordered && books.length > 1
+          ? `<div class="row mt12" style="gap:8px"><button class="btn grow" data-a="cadd" data-k="list" data-id="${id}">${icon('plus')}Add books</button><button class="btn grow" data-a="lorder" data-id="${id}">${icon('sort')}Reorder</button></div>`
+          : `<button class="btn block mt12" data-a="cadd" data-k="list" data-id="${id}">${icon('plus')}Add books from library</button>`}
         ${books.length ? `<div class="mt16">${statusPills(books, st.status, 'cst')}</div>` : ''}
-        <div class="mt12">${bookCollection(shown, { emptyHtml: emptyState('list', books.length ? 'Nothing here' : 'Empty list', books.length ? 'No books with this status.' : 'Add books from your library, or from a book’s page (Organize → Lists).') })}</div>`
+        <div class="mt12">${shown}</div>`
     };
   }
   if (kind === 'series') {
@@ -111,7 +121,7 @@ actions({
   cback: () => { if (window.__navDepth > 0) history.back(); else nav.go('#/library'); },
   cst: d => { st.status = d.v; window.dispatchEvent(new Event('pl:rerender')); },
   cadd: d => {
-    if (d.k === 'list') pickerSheet({ title: 'Add to ' + S.lists[d.id].name, isOn: b => S.lists[d.id].books.includes(b.id), onToggle: b => toggleInList(d.id, b.id) });
+    if (d.k === 'list') pickerSheet({ title: 'Add to ' + S.lists[d.id].name, sub: S.lists[d.id].ordered ? 'Books go at the end, in the order you pick them. Rearrange them with Reorder.' : '', isOn: b => S.lists[d.id].books.includes(b.id), onToggle: b => toggleInList(d.id, b.id) });
     if (d.k === 'series') pickerSheet({ title: 'Add to ' + S.series[d.id].name, sub: 'Books are numbered in the order you pick them.', isOn: b => b.series?.id === d.id, onToggle: b => setBookSeries(b, b.series?.id === d.id ? null : d.id) });
     if (d.k === 'cat') pickerSheet({ title: 'Tag as ' + d.id, isOn: b => b.cats.includes(d.id), onToggle: b => toggleCat(b, d.id) });
   },
@@ -123,6 +133,7 @@ actions({
       filter: b => !covered(b), isOn: inU, onToggle: b => setUniverse('b', b.id, inU(b) ? null : d.id) });
   },
   uorder: d => orderSheet(d.id),
+  lorder: d => listOrderSheet(d.id),
   stotal: async d => {
     const s = S.series[d.id];
     const v = await promptSheet({ title: 'Books in this series', sub: 'Including ones you don’t own — used for series progress.', type: 'number', value: s.total || '', placeholder: 'e.g. 7' });
@@ -135,6 +146,9 @@ actions({
       <button data-m="rename">${icon('edit')}Rename ${label}</button>
       ${d.k === 'series' ? `<button data-m="total">${icon('hash')}Number of books</button><button data-m="universe">${icon('universe')}Universe</button>` : ''}
       ${d.k === 'universe' && universeItems(d.id).length > 1 ? `<button data-m="order">${icon('sort')}Reading order</button>` : ''}
+      ${d.k === 'universe' && universeProgress(d.id).books.length ? `<button data-m="mklist">${icon('listplus')}Make a reading-order list</button>` : ''}
+      ${d.k === 'list' && S.lists[d.id]?.ordered && S.lists[d.id].books.length > 1 ? `<button data-m="lorder">${icon('sort')}Reorder books</button>` : ''}
+      ${d.k === 'list' ? `<button data-m="ordered">${icon(S.lists[d.id]?.ordered ? 'list' : 'hash')}${S.lists[d.id]?.ordered ? 'Stop numbering (sort like the library)' : 'Make it an ordered list'}</button>` : ''}
       <button data-m="del" class="danger">${icon('trash')}Delete ${label}</button></div>
       <div class="tiny faint mt12">Deleting a ${label} never deletes the ${d.k === 'universe' ? 'series or books in it' : 'books themselves'}.</div>`,
       { mount: el => el.onclick = async e => {
@@ -143,6 +157,17 @@ actions({
         if (m === 'total') return (await import('../actions.js')).ACTIONS.stotal({ id: d.id });
         if (m === 'universe') return universeSheet({ k: 's', id: d.id });
         if (m === 'order') return orderSheet(d.id);
+        if (m === 'lorder') return listOrderSheet(d.id);
+        if (m === 'ordered') {
+          const l = S.lists[d.id]; l.ordered = !l.ordered; commit();
+          return toast(l.ordered ? 'Numbered in the order you added the books — use Reorder to change it' : 'This list now follows your library sort');
+        }
+        if (m === 'mklist') {
+          const u = S.universes[d.id], l = createList(u.name, true);
+          l.books = [...new Set(universeProgress(d.id).parts.flatMap(x => x.k === 's' ? x.p.books : [x.b]).map(b => b.id))];   // the universe's own order
+          commit(); nav.go('#/list/' + l.id);
+          return toast('Ordered list made from the universe — rearrange it with Reorder');
+        }
         if (m === 'rename') {
           const cur = coll ? coll[d.id].name : d.id;
           const v = await promptSheet({ title: `Rename ${label}`, value: cur });
@@ -192,26 +217,28 @@ function seriesPicker(uId) {
     } });
 }
 
-/* Reading order: move series and standalone books up and down, or take them out of the universe. */
+/* Reading order of a universe: drag series and standalone books into place, or take them out of the universe. */
 function orderSheet(uId) {
-  const rows = () => {
-    const items = universeItems(uId);
-    return items.map((it, i) => {
-      const ser = it.k === 's' && S.series[it.id], b = it.k === 'b' && S.books[it.id];
-      return `<div class="orow"><div class="oi">${i + 1}</div><div class="grow" style="min-width:0"><div class="ellip" style="font-weight:650">${esc(ser ? ser.name : b.title)}</div>
-        <div class="tiny faint ellip">${ser ? `Series · ${plural(seriesBooks(it.id).length, 'book')}` : `Standalone${b.authors.length ? ' · ' + esc(b.authors[0]) : ''}`}</div></div>
-        <button class="iconbtn" data-mv="-1" data-i="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Move up">${icon('up')}</button>
-        <button class="iconbtn" data-mv="1" data-i="${i}" ${i === items.length - 1 ? 'disabled' : ''} aria-label="Move down">${icon('down')}</button>
-        <button class="iconbtn" data-rm="${it.k}" data-id="${it.id}" aria-label="Remove from universe">${icon('x')}</button></div>`;
-    }).join('') || `<div class="note">${icon('info')}<span>Nothing in this universe.</span></div>`;
-  };
-  openSheet(`<h2>Reading order</h2><div class="sheet-sub">Put the series and books of ${esc(S.universes[uId].name)} in the order you want to read them — publication order, story order, or your own.</div>
-    <div id="uo" class="mt12">${rows()}</div><div class="sheetfoot"><button class="btn primary" data-x="done">Done</button></div>`,
-    { mount: el => el.onclick = e => {
-      const mv = e.target.closest('[data-mv]'), rm = e.target.closest('[data-rm]');
-      if (mv) moveUniverseItem(uId, +mv.dataset.i, +mv.dataset.mv);
-      else if (rm) setUniverse(rm.dataset.rm, rm.dataset.id, null);
-      else { if (e.target.closest('[data-x="done"]')) closeSheet(); return; }
-      commit(); el.querySelector('#uo').innerHTML = rows();
-    } });
+  reorderSheet({
+    title: 'Reading order',
+    sub: `Put the series and books of ${esc(S.universes[uId].name)} in the order you want to read them — publication order, story order, or your own. Drag by the handle.`,
+    rows: () => universeItems(uId).map(it => it.k === 's'
+      ? { title: S.series[it.id].name, sub: `Series · ${plural(seriesBooks(it.id).length, 'book')}` }
+      : { title: S.books[it.id].title, sub: `Standalone${S.books[it.id].authors.length ? ' · ' + esc(S.books[it.id].authors[0]) : ''}` }),
+    move: (a, b) => moveUniverseItem(uId, a, b),
+    remove: i => { const it = universeItems(uId)[i]; if (it) setUniverse(it.k, it.id, null); },
+    onChange: commit, empty: 'Nothing in this universe.'
+  });
+}
+
+/* An ordered list: drag books into your reading order. */
+function listOrderSheet(lid) {
+  reorderSheet({
+    title: 'Reorder ' + S.lists[lid].name,
+    sub: 'Drag books by the handle into the order you want to read them. Their place stays the same whether they’re read or not.',
+    rows: () => listBooks(lid).map(b => ({ title: b.title, sub: `${esc(b.authors[0] || '')}${b.authors.length ? ' · ' : ''}${STATUS[b.status]}` })),
+    move: (a, b) => moveInList(lid, a, b),
+    remove: i => { const b = listBooks(lid)[i]; if (b) toggleInList(lid, b.id, false); },
+    onChange: commit, empty: 'No books in this list.'
+  });
 }

@@ -1,7 +1,7 @@
 /* Library: books (with filters/sort), lists, series, categories. */
 import { S, commit, allBooks, isRead, pct, lastFinishedKey, listBooks, seriesProgress, createList, createSeries, addCategory, allCategories,
   universeProgress, universeOfSeries, createUniverse } from '../store.js';
-import { esc, icon, cover, stars, fmtNum, fmtRating, plural, emptyState, openSheet, closeSheet, promptSheet, catColor, STATUS } from '../ui.js';
+import { esc, icon, cover, stars, fmtNum, fmtRating, plural, emptyState, openSheet, closeSheet, setSheet, promptSheet, catColor, STATUS } from '../ui.js';
 import { actions, nav } from '../actions.js';
 import { bcard } from './home.js';
 
@@ -95,7 +95,7 @@ export function render(ctx) {
         const bs = listBooks(l.id); const done = bs.filter(isRead).length;
         const pr = bs.length ? Math.round(done / bs.length * 100) : 0;
         return `<a class="coll" href="#/list/${l.id}">${stack(bs)}<div class="grow" style="min-width:0"><div class="t ellip">${esc(l.name)}</div>
-          <div class="s">${plural(bs.length, 'book')} · ${done} read${bs.some(b => b.status === 'reading') ? ` · ${bs.filter(b => b.status === 'reading').length} reading` : ''}</div>
+          <div class="s">${l.ordered ? `<span class="ordtag">${icon('hash')}Ordered</span> · ` : ''}${plural(bs.length, 'book')} · ${done} read${bs.some(b => b.status === 'reading') ? ` · ${bs.filter(b => b.status === 'reading').length} reading` : ''}</div>
           <div class="bars"><div class="bl"><div class="bar thin done"><i style="width:${pr}%"></i></div>${pr}%</div></div></div></a>`;
       }).join('') : emptyState('list', 'No lists yet', 'Make lists like “Summer 2027”, “Romanian classics” or “Gifts to read” — each book keeps its own status.')) + '</div>';
   } else if (st.tab === 'series') {
@@ -124,6 +124,29 @@ export function render(ctx) {
   return { top, body };
 }
 
+/* New list: a name, and whether it keeps your own numbered order (a reading order) or follows the library sort. */
+function newListSheet() {
+  let ordered = false, name = '';
+  const draw = () => setSheet(`<h2>New list</h2>
+    <div class="field mt16"><label>Name</label><input class="input" id="ln" placeholder="e.g. Foundation — chronological order" value="${esc(name)}" autocomplete="off"></div>
+    <div class="toggle" data-x="ord"><div class="tx"><b>Ordered list</b><span>Numbered, in the order you set — a reading order. Books keep their place whether they’re read or not.</span></div><div class="sw acc ${ordered ? 'on' : ''}"></div></div>
+    <div class="sheetfoot"><button class="btn" data-x="cancel">Cancel</button><button class="btn primary" data-x="ok">Create</button></div>`);
+  openSheet('', { mount: el => {
+    el.oninput = e => { if (e.target.id === 'ln') name = e.target.value; };
+    el.onkeydown = e => { if (e.target.id === 'ln' && e.key === 'Enter') el.querySelector('[data-x="ok"]').click(); };
+    el.onclick = async e => {
+      const x = e.target.closest('[data-x]')?.dataset.x;
+      if (x === 'ord') { ordered = !ordered; draw(); }
+      if (x === 'cancel') closeSheet();
+      if (x === 'ok') {
+        if (!name.trim()) { el.querySelector('#ln').focus(); return; }
+        const l = createList(name, ordered); commit(); await closeSheet(); nav.go('#/list/' + l.id);
+      }
+    };
+  } });
+  draw(); setTimeout(() => document.getElementById('ln')?.focus(), 60);
+}
+
 export function mount(root) {
   const tabs = root.querySelector('.libtabs'), on = tabs?.querySelector('.on');
   if (tabs && on && tabs.scrollWidth > tabs.clientWidth) tabs.scrollLeft = on.offsetLeft - (tabs.clientWidth - on.offsetWidth) / 2;
@@ -143,7 +166,7 @@ actions({
   libview: () => { S.settings.view = S.settings.view === 'rows' ? 'grid' : 'rows'; commit(); },
   libsort: () => openSheet(`<h2>Sort by</h2><div class="menu mt12">${SORTS.map(([k, l]) => `<button data-s="${k}" class="${S.settings.sort === k ? 'on' : ''}">${S.settings.sort === k ? icon('check') : icon('sort')}${l}</button>`).join('')}</div>`,
     { mount: el => el.onclick = async e => { const s = e.target.closest('[data-s]'); if (!s) return; S.settings.sort = s.dataset.s; await closeSheet(); commit(); } }),
-  newlist: async () => { const n = await promptSheet({ title: 'New list', label: 'Name', placeholder: 'e.g. Summer 2027', ok: 'Create' }); if (n && n.trim()) { const l = createList(n); commit(); nav.go('#/list/' + l.id); } },
+  newlist: () => newListSheet(),
   newseries: async () => { const n = await promptSheet({ title: 'New series', label: 'Series name', placeholder: 'e.g. The Witcher', ok: 'Create' }); if (n && n.trim()) { const s = createSeries(n); commit(); nav.go('#/series/' + s.id); } },
   newuniverse: async () => { const n = await promptSheet({ title: 'New universe', label: 'Universe name', placeholder: 'e.g. Asimov’s Foundation universe', ok: 'Create' }); if (n && n.trim()) { const u = createUniverse(n); commit(); nav.go('#/universe/' + u.id); } },
   newcat: async () => { const n = await promptSheet({ title: 'New category', label: 'Name', placeholder: 'e.g. Romanian literature', ok: 'Add' }); if (n && n.trim()) { const c = addCategory(n); commit(); nav.go('#/cat/' + encodeURIComponent(c)); } }
